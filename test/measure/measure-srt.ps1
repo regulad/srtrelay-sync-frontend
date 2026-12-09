@@ -7,17 +7,24 @@ The SRT baseline of AGENTS.md's "Measuring vMix", from start to finish:
 
 1. It writes a preset of -Count SRT inputs, in a temporary folder.
 2. It starts vMix on it, out of sight (start-vmix.ps1), and send-srt.ps1,
-   which sends every input the same QR-numbered frames at the same instant.
+   which sends every input the same QR-numbered frames at the same instant,
+   each with its own audio marks (audio-marks.ps1).
 3. It adds a color input whose layers tile the SRT inputs, a grid over its
-   1920x1080 frame, and cuts it to the output.
+   1920x1080 frame, and cuts it to the output. It turns every SRT input's
+   audio on (AudioOn), so that the output's audio mixes them all.
 4. It checks that a snapshot of the output reads a frame number in every
    tile, waiting up to -WarmupSeconds for that.
-5. It turns vMix's External output on, and records its DirectShow device,
-   `vMix Video` (1280x720 at 59.94, the only mode it offers), losslessly
-   for -Seconds, to capture.mkv in -OutputFolder.
+5. It turns vMix's External output on, and records its DirectShow devices,
+   `vMix Video` (1280x720 at 59.94, the only mode it offers) and `vMix
+   Audio` (the master mix, 48 kHz stereo), losslessly for -Seconds, to
+   capture.mkv in -OutputFolder.
 6. However that goes, it stops the sender and vMix (stop-vmix.ps1).
 7. It reads the capture's tiles (read-tiles.ps1) into frames.csv, prints
    the summary, and writes the run's settings to run.json.
+8. It reads the audio marks in the mix, names each one's input by its place
+   in the cycle, pairs it with the frame of that input's tile that shows
+   its number, and prints how far each input's audio is from its video, and
+   how far apart the inputs' audio is (marks.csv).
 
 -SenderMode says who listens, as send-srt.ps1's -Mode does: Caller, the
 default, has FFmpeg call vMix's inputs, which listen. Listener has FFmpeg
@@ -34,8 +41,8 @@ publishes each stream as `publish/tile<i>`, and vMix's inputs play them as
 #>
 [CmdletBinding()]
 param(
-    # Where capture.mkv, frames.csv and run.json go. Never vMix's storage
-    # folder, which Nextcloud syncs on Parker's machine.
+    # Where capture.mkv, frames.csv, marks.csv and run.json go. Never
+    # vMix's storage folder, which Nextcloud syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
     [ValidateRange(1, 9)] [int] $Count = 4,
     [ValidateSet('Listener', 'Caller')] [string] $SenderMode = 'Caller',
@@ -51,6 +58,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $OutputFolder = (New-Item -ItemType Directory -Force -Path $OutputFolder).FullName
 Import-Module (Join-Path $PSScriptRoot 'vmix.psm1') -Force
+. (Join-Path $PSScriptRoot 'audio-marks.ps1')
+# The sender's frame rate: vMix's own, 59.94 (AGENTS.md).
+$rate = '60000/1001'
 
 $columns = [int][Math]::Ceiling([Math]::Sqrt($Count))
 $rows = [int][Math]::Ceiling($Count / $columns)
@@ -76,11 +86,11 @@ $run = [ordered]@{
 }
 try {
     $send = {
-        param($script, $count, $mode, $port, $latency, $streamIds)
-        & $script -Count $count -Mode $mode -BasePort $port -LatencyMs $latency -StreamIdFormat $streamIds *>&1
+        param($script, $count, $mode, $port, $latency, $streamIds, $rate)
+        & $script -Count $count -Mode $mode -BasePort $port -LatencyMs $latency -StreamIdFormat $streamIds -Rate $rate *>&1
     }
     $streamIds = if ($SrtRelay) { 'publish/tile{0}' } else { '' }
-    $senderArguments = (Join-Path $PSScriptRoot 'send-srt.ps1'), $Count, $SenderMode, $BasePort, $LatencyMs, $streamIds
+    $senderArguments = (Join-Path $PSScriptRoot 'send-srt.ps1'), $Count, $SenderMode, $BasePort, $LatencyMs, $streamIds, $rate
     if ($SrtRelay) {
         # srtrelay, on loopback, with any stream ID allowed and its HTTP API
         # off. It inherits this console, so no window of its own opens.
@@ -116,6 +126,7 @@ try {
         Invoke-VMixFunction "SetLayer${n}Rectangle" @{ Input = $tiler; Value = "$x,$y,$tileWidth,$tileHeight" }
     }
     Invoke-VMixFunction CutDirect @{ Input = $tiler }
+    foreach ($n in 1..$Count) { Invoke-VMixFunction AudioOn @{ Input = $n } }
 
     # Every tile shows a frame number before the capture starts.
     $deadline = (Get-Date).AddSeconds($WarmupSeconds)
@@ -147,8 +158,11 @@ try {
     # one some inputs composited that many frames behind the others. To null,
     # or with this queue (-thread_queue_size, which in FFmpeg 9.1 is the
     # muxer's, an output option), every frame arrived (2026-12-09).
-    & ffmpeg -hide_banner -loglevel error -nostdin -y -f dshow -video_size 1280x720 -framerate 60000/1001 -rtbufsize 512M `
-        -i 'video=vMix Video' -t $Seconds -c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p -thread_queue_size 4096 $capture
+    # One DirectShow input of both devices, so that their timestamps are on
+    # one clock, its graph's.
+    & ffmpeg -hide_banner -loglevel error -nostdin -y -f dshow -video_size 1280x720 -framerate $rate -rtbufsize 512M `
+        -i 'video=vMix Video:audio=vMix Audio' -t $Seconds -c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p `
+        -c:a pcm_s16le -thread_queue_size 4096 $capture
     if ($LASTEXITCODE -ne 0) { throw "FFmpeg exited with $LASTEXITCODE capturing vMix's External output" }
     Invoke-VMixFunction StopExternal
 } finally {
@@ -161,4 +175,7 @@ try {
 
 $frames = & (Join-Path $PSScriptRoot 'read-tiles.ps1') -Path $capture -Columns $columns -Rows $rows -Summary
 $frames | Export-Csv -LiteralPath (Join-Path $OutputFolder 'frames.csv') -NoTypeInformation
+$marks = @(Measure-MarkSync -Frames $frames -Marks @(Read-Mark $capture) -Count $Count -Rate $rate)
+Write-MarkSummary -Rows $marks -Count $Count -Title "vMix's output audio"
+$marks | Export-Csv -LiteralPath (Join-Path $OutputFolder 'marks.csv') -NoTypeInformation
 $run | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputFolder 'run.json')

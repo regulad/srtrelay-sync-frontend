@@ -8,8 +8,10 @@ decodes every QR code in every frame of the recording; each code goes to the
 tile its corners' center falls in, of a -Columns by -Rows grid over the
 picture. A tile with no code decoded in a frame is empty there.
 
-It returns one object per frame: its number, its time, and each tile's
-frame number (Tile0 to TileN, left to right, then top to bottom). The
+It returns one object per frame: its number, its time in the file's own
+timestamps (FFmpeg's -copyts, so that a stream that starts later shows it),
+and each tile's frame number (Tile0 to TileN, left to right, then top to
+bottom). The
 spread of a frame is the largest of its tiles' numbers less the smallest:
 how many frames apart vMix composited its inputs. With -Summary, it prints
 the spreads' counts, each tile's lag behind the frame's highest number, and
@@ -42,7 +44,7 @@ $tiles = $Columns * $Rows
 $metadata = New-TemporaryFile
 Push-Location -LiteralPath $metadata.DirectoryName
 try {
-    & ffmpeg -hide_banner -loglevel error -nostdin -i $Path -an -vf "quirc,metadata=print:file=$($metadata.Name)" -f null -
+    & ffmpeg -hide_banner -loglevel error -nostdin -copyts -i $Path -an -vf "quirc,metadata=print:file=$($metadata.Name)" -f null -
     if ($LASTEXITCODE -ne 0) { throw "FFmpeg exited with $LASTEXITCODE reading $Path" }
 } finally {
     Pop-Location

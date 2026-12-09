@@ -10,7 +10,13 @@ as they're made. So every input gets the same bitstream, frame n at the same
 instant, from one clock, and nothing that differs between the inputs comes
 from the sender. Separate encoders per output put up to a few milliseconds
 between them. Each output is MPEG-TS over SRT, as OBS's SRT output is, with
-a silent stereo AAC track beside the video.
+a stereo AAC track beside the video. The video is shared, but each output's
+audio is its own: silence, with a short tone that starts with one of its
+frames in every 60 (audio-marks.ps1), so that the tones say how far apart a
+receiver keeps the inputs' audio, and each input's audio from its video.
+
+With -Record, the same packets also go to that file, all of them: what the
+outputs carried, to read the marks from without vMix in between.
 
 With -Mode Caller (the default), each output calls vMix's SRT input in
 listener mode, which must be listening first: FFmpeg stops if a call isn't
@@ -51,6 +57,8 @@ param(
     # ID, this format with the output's index for {0}, such as srtrelay's
     # `publish/tile{0}`. Without it, each output has a port of its own.
     [string] $StreamIdFormat,
+    # A file to write every stream to as well, in MPEG-TS.
+    [string] $Record,
     [switch] $Stop
 )
 $ErrorActionPreference = 'Stop'
@@ -68,21 +76,25 @@ if ($Stop) {
 # than sources inside a graph, which -re can't reach. -t goes on the
 # inputs: before an output, it would end that output alone.
 $duration = if ($Seconds -gt 0) { @('-t', "$Seconds") } else { @() }
-# The tee muxer's outputs, in order: each its own MPEG-TS muxer, writing to
-# its SRT port.
+. (Join-Path $PSScriptRoot 'audio-marks.ps1')
+# The tee muxer's outputs, in order: each its own MPEG-TS muxer, writing the
+# video and its own audio track to its SRT port.
 $outputs = foreach ($i in 0..($Count - 1)) {
     $port = if ($StreamIdFormat) { $BasePort } else { $BasePort + $i }
     $streamId = if ($StreamIdFormat) { "&streamid=$([uri]::EscapeDataString(($StreamIdFormat -f $i)))" } else { '' }
-    "[f=mpegts]srt://${Address}:${port}?mode=$($Mode.ToLowerInvariant())&latency=$($LatencyMs * 1000)&pkt_size=1316$streamId"
+    "[f=mpegts:select=\'v:0,a:$i\']srt://${Address}:${port}?mode=$($Mode.ToLowerInvariant())&latency=$($LatencyMs * 1000)&pkt_size=1316$streamId"
 }
+# The tee muxer reads a backslash as an escape, and Windows takes a slash.
+if ($Record) { $outputs += "[f=mpegts]$($Record -replace '\\', '/')" }
 $arguments = @(
     '-hide_banner', '-loglevel', 'warning', '-stats'
     @('-re') + $duration + @('-f', 'lavfi', '-i', "qrencodesrc=text='%{n}':rate=${Rate}:q=720:Q=800:level=M")
-    @('-re') + $duration + @('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo')
+    foreach ($i in 0..($Count - 1)) { @('-re') + $duration + @('-f', 'lavfi', '-i', (Get-MarkSource -Index $i -Count $Count -Rate $Rate)) }
     # 1920x1080, as OBS sends, with a 720-pixel code in the middle; in a 2x2
     # tile it's 360 pixels across, which quirc reads (AGENTS.md).
     '-filter_complex', '[0:v]format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:white[v]'
-    '-map', '[v]', '-map', '1:a'
+    '-map', '[v]'
+    foreach ($i in 0..($Count - 1)) { '-map', "$($i + 1):a" }
     '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
     '-b:v', '6M', '-maxrate', '6M', '-bufsize', '6M', '-g', '120',
     '-c:a', 'aac', '-b:a', '128k',

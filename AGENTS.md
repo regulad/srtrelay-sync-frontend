@@ -104,9 +104,13 @@ asked for in 2018 and 2024, and no SDK.
 ## Measuring vMix
 
 The first work is to measure which way in keeps several inputs' frames
-together, in vMix's output and in Replay. Parker confirmed the order
-(2026-12-09): SRT on loopback first, the baseline, which takes nothing to
-build, then window capture, then a virtual camera.
+together, in vMix's output and in Replay, and their audio with them. Parker
+confirmed the order (2026-12-09): SRT on loopback first, the baseline, which
+takes nothing to build, then window capture, then a virtual camera. Then he
+asked that audio count too (2026-12-09). A window or a camera carries none,
+so either would need an audio path of its own, kept in step apart from the
+video: after SRT comes OMT, which carries both, and the other two are
+measured only if SRT and OMT both fall short.
 
 - **The method:** one process hands every input the same frame at the same
   instant, each frame carrying its number as a QR code. vMix shows the
@@ -121,6 +125,19 @@ build, then window capture, then a virtual camera.
   Checked 2026-12-09: four 960x540 tiles of a 400-pixel code at 60 fps,
   through x264 at CRF 23, decoded in every frame, and a tile delayed by two
   frames read two behind.
+- **The audio marks:** each input's audio is its own, silent but for a 20 ms
+  tone at 1 kHz that starts exactly with one of its frames in every 60, each
+  input's 60 / count frames after the one before it. So in a mix of every
+  input, a mark's place in the cycle names its input. `audio-marks.ps1`
+  makes them (`aevalsrc`), finds where each starts, to the sample
+  (`silencedetect`), and pairs it with the frame of its input that shows
+  the same number: how far each input's audio is from its video, and from
+  the other inputs' audio. Checked 2026-12-09: through x264 and AAC,
+  FFmpeg's SRT and its decoder, four inputs' marks were within 0.1 ms of
+  each other and of their video.
+- **Both readers take a file's own timestamps** (`-copyts`). FFmpeg
+  otherwise counts each stream from its own start, and in MPEG-TS, AAC's
+  priming starts the audio 1024 samples (21.3 ms) before the video.
 - **The scripts,** in `test/measure/`, each with its use in its help:
   `measure-srt.ps1` runs the SRT baseline from start to finish, and
   `measure-replay.ps1` the Replay measurement. `send-srt.ps1` sends the
@@ -128,7 +145,8 @@ build, then window capture, then a virtual camera.
   `read-tiles.ps1` reads a recording's tiles back, with the spreads, each
   tile's lag, and its repeats and skips. `start-vmix.ps1` and
   `stop-vmix.ps1` start and stop vMix, and `vmix.psm1` calls its API and
-  writes its presets. `ui/` holds the helpers that work vMix's windows.
+  writes its presets. `audio-marks.ps1` makes and reads the audio marks,
+  and `ui/` holds the helpers that work vMix's windows.
 - **vMix runs out of sight,** as the `hidden-desktop` skill describes, on
   the desktop `interposer-measure`: `hidden-desktop.ps1` holds the desktop
   code that the scripts dot-source. The files vMix rewrites in Parker's
@@ -147,8 +165,9 @@ build, then window capture, then a virtual camera.
   201 for a listener (which binds every address, whatever host it names)
   and 202 for rendezvous (measured in vMix 30.0.0.38). An input shows black
   unless the preset sets its crop, `VideoShader_ClippingX2` and
-  `VideoShader_ClippingY2`, to 1: one that's missing is 0. It's the Trial
-  edition, which has Pro's features.
+  `VideoShader_ClippingY2`, to 1: one that's missing is 0. vMix's state
+  names the preset before it lists every input of it, so `start-vmix.ps1`
+  waits for both. It's the Trial edition, which has Pro's features.
 - **The tiles** are layers of a color input that `AddInput` adds
   (`Colour|#FFFFFF`): `SetLayer` puts an input on a layer, and
   `SetLayer<N>Rectangle` places it, in pixels of the 1920x1080 output.
@@ -156,7 +175,10 @@ build, then window capture, then a virtual camera.
   device, `vMix Video`, offers only 1280x720 at 59.94. A capture of it that
   falls behind holds up vMix's renderer, and so changes what it measures:
   `measure-srt.ps1` says how, and how its capture avoids it. `quirc` can't
-  read 720p frames as fast as they come, so they're recorded first.
+  read 720p frames as fast as they come, so they're recorded first. Its
+  audio is `vMix Audio`, the master mix at 48 kHz in stereo, taken in the
+  same DirectShow input as `vMix Video`, so that both are on one clock.
+  `AudioOn` puts each input in the mix.
 - **vMix's own recorder can't be set up through its API:** no function sets
   its format, folder, or file name (vMix staff, on its forum, 2022), and a
   preset's `RecordingSettings` hold only the size and the frame rate. Never
@@ -186,6 +208,8 @@ build, then window capture, then a virtual camera.
   - Its cameras are set in its settings window, which the cog on its
     controller opens. Until they are, `ReplayStartRecording` answers
     `No Cameras have been configured`.
+  - Each camera's file holds its audio beside its video, PCM (`pcm_dvd`) at
+    48 kHz in stereo, both starting at 0.1 s.
   - The settings window says the session `was created in an older version
     of vMix`, whether its folder was empty or held that file.
 - **The sender's rate matches vMix's,** so that only the two clocks' drift
@@ -229,11 +253,35 @@ unless said otherwise, and 60 s a run.
   Two 26 s runs with earlier versions of the scripts did the same. That's
   the SRT baseline's spread: in these runs, Replay's recording added no
   offset of its own.
-- **Not measured yet: Replay's playback of several cameras together.**
-  `ReplayQuadModeOn` left the Replay API's `channelMode` at `AB`. `vMix
-  Video` kept showing the main output whatever `SetOutputExternal2` chose,
-  and the device `vMix Video External 2` showed only color bars, likely
-  because External 2 is off in vMix's settings (not checked).
+- **vMix's output kept the SRT inputs' audio together in one run of two.**
+  In two 60 s runs of `measure-srt.ps1`, the four inputs' audio stayed
+  within 1.4 ms of each other throughout one. In the other, three stayed
+  within 0.1 ms, and the fourth's slipped 20.0 ms later 14 s in, and stayed
+  there to the end, while its video didn't move. Each input's audio
+  followed its video by 61 to 66 ms, and the slipped input's by 82 ms, but
+  that includes the paths of vMix's two DirectShow devices, which the
+  capture can't tell apart.
+- **Replay recorded the SRT inputs' audio together in one run of two.** In
+  two 60 s runs of `measure-replay.ps1`, the four cameras' audio was within
+  0.1 ms of each other, 1.3 ms ahead of their video, in one. In the other,
+  three cameras' audio was within 0.1 ms, 8.2 ms ahead of their video, and
+  the fourth's 21.8 ms behind its video, 30.0 ms after the others',
+  throughout. Its session file gave every camera the same start; that run
+  didn't record its files' own starts, and the next run's files all started
+  both streams at 0.1 s.
+- **So vMix doesn't hold SRT inputs' audio together as it holds their
+  video:** in one run of two, in its output and in Replay alike, one
+  input's audio stood 20 or 30 ms from the others', more than a frame, and
+  stayed there. Whether the sender set it off isn't known: one FFmpeg sends
+  every input, but each input's audio is paced by its own input, with
+  `-re`. The other ways in have that to beat for audio, as a frame for
+  video.
+- **Replay's playback of several cameras together isn't measured:** what
+  Replay records is in step, so Parker dropped it (2026-12-09). What was
+  tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at `AB`.
+  `vMix Video` kept showing the main output whatever `SetOutputExternal2`
+  chose, and the device `vMix Video External 2` showed only color bars,
+  likely because External 2 is off in vMix's settings (not checked).
 
 ## Prior art
 

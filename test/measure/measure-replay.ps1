@@ -12,8 +12,10 @@ The Replay measurement of AGENTS.md's "Measuring vMix", from start to finish:
    user.config (below).
 2. It starts vMix on the preset, out of sight (start-vmix.ps1), and
    send-srt.ps1, which calls every input with the same QR-numbered frames
-   at the same instant, at vMix's own frame rate.
-3. It waits, up to -WarmupSeconds, for every input to show a frame number.
+   at the same instant, at vMix's own frame rate, each with its own audio
+   marks (audio-marks.ps1).
+3. It waits, up to -WarmupSeconds, for every input to show a frame number,
+   and turns every input's audio on (AudioOn).
 4. Through vMix's windows, from a helper on its desktop
    (ui/invoke-helper.ps1), it adds a Replay input on the session folder
    (ui/add-replay.ps1), and chooses the SRT inputs as its cameras
@@ -26,7 +28,11 @@ The Replay measurement of AGENTS.md's "Measuring vMix", from start to finish:
    is the same moment to Replay. It reads the tiles (read-tiles.ps1) into
    frames.csv, prints the summary, and writes the run's settings to run.json
    and the session file vMix wrote to replay2.xml.
-8. It removes the temporary folder, recordings and all.
+8. It reads the audio marks in each camera's file, pairs each with the
+   frame of that camera that shows its number, and prints how far each
+   camera's audio is from its video, and how far apart the cameras' audio
+   is (marks.csv).
+9. It removes the temporary folder, recordings and all.
 
 The session file: in an empty folder, Replay made a session that recorded
 PAL 25p, though its settings window then showed NTSC 59.94p chosen; with a
@@ -38,7 +44,8 @@ session file holding only the format, it recorded that (vMix 30.0.0.38,
 #>
 [CmdletBinding()]
 param(
-    # Where recorded.mkv, frames.csv, run.json, replay2.xml and ui.log go.
+    # Where recorded.mkv, frames.csv, marks.csv, run.json, replay2.xml and
+    # ui.log go.
     # Never vMix's storage folder, which Nextcloud syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
     # Replay's settings window offers six cameras; FFmpeg's xstack, which
@@ -56,6 +63,7 @@ $ErrorActionPreference = 'Stop'
 $OutputFolder = (New-Item -ItemType Directory -Force -Path $OutputFolder).FullName
 Import-Module (Join-Path $PSScriptRoot 'vmix.psm1') -Force
 . (Join-Path $PSScriptRoot 'vmix-files.ps1')
+. (Join-Path $PSScriptRoot 'audio-marks.ps1')
 
 # vMix's output format, from its settings: FrameRate is a frame's length in
 # 100 ns units, and OutputSize its width x height (AGENTS.md).
@@ -126,6 +134,7 @@ try {
         } finally {
             Pop-Location
         }
+        foreach ($camera in $inputs) { Invoke-VMixFunction AudioOn @{ Input = $camera.key } }
 
         $helper = Join-Path $PSScriptRoot 'ui\invoke-helper.ps1'
         & $helper -Script (Join-Path $PSScriptRoot 'ui\add-replay.ps1') -Log $log -Arguments @{ SessionFolder = $session }
@@ -163,10 +172,28 @@ try {
     & ffmpeg -hide_banner -loglevel error -nostdin -y @($files | ForEach-Object { '-i'; $_ }) -filter_complex ($graph -join ';') `
         -c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p $recorded
     if ($LASTEXITCODE -ne 0) { throw "FFmpeg exited with $LASTEXITCODE tiling the recordings" }
+    # Each camera's audio marks, and where its video and audio start, in its
+    # file's timestamps.
+    $cameraMarks = @(foreach ($file in $files) {
+        $starts = @(& ffprobe -v error -show_entries stream=codec_type,start_time -of csv=p=0 $file)
+        if ($LASTEXITCODE -ne 0) { throw "FFprobe couldn't read $file" }
+        $video, $audio = 'video', 'audio' | ForEach-Object { $type = $_; [double] ((@($starts) -like "$type,*")[0] -split ',')[1] }
+        @{ VideoStart = $video; AudioStart = $audio; Marks = @(Read-Mark $file) }
+    })
+    $run.CameraStarts = @($cameraMarks | ForEach-Object { "video $($_.VideoStart) s, audio $($_.AudioStart) s" })
 } finally {
     Remove-VMixWorkFolder -Path $work
 }
 
 $frames = & (Join-Path $PSScriptRoot 'read-tiles.ps1') -Path $recorded -Columns $columns -Rows $rows -Summary
 $frames | Export-Csv -LiteralPath (Join-Path $OutputFolder 'frames.csv') -NoTypeInformation
+# recorded.mkv counts each camera's frames rather than timing them, in whole
+# milliseconds: frame i of a camera is i frame lengths after its video's
+# start.
+$counted = @($frames | ForEach-Object { $row = $_.PSObject.Copy(); $row.Time = $row.Frame * $interval / 10000000; $row })
+$marks = @(for ($i = 0; $i -lt $Count; $i++) {
+    Measure-MarkSync -Frames $counted -Marks $cameraMarks[$i].Marks -Count $Count -Rate $rate -InputIndex $i -VideoOffset $cameraMarks[$i].VideoStart
+})
+Write-MarkSummary -Rows $marks -Count $Count -Title 'Replay''s audio'
+$marks | Export-Csv -LiteralPath (Join-Path $OutputFolder 'marks.csv') -NoTypeInformation
 $run | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputFolder 'run.json')

@@ -15,8 +15,9 @@ to make one, and IVirtualDesktopManager::MoveWindowToDesktop moves only a
 window of the calling process.
 
 Nothing can click a dialog vMix shows there. It returns once vMix's API
-answers, and fails if vMix exits or the API doesn't answer within
--TimeoutSeconds. However it fails, or if it's interrupted, it runs
+names the preset and lists as many inputs as the preset holds: it named the
+preset once while it listed none of them (vMix 30.0.0.38, 2026-12-09). It
+fails if vMix exits or the API doesn't answer so within -TimeoutSeconds. However it fails, or if it's interrupted, it runs
 stop-vmix.ps1 before returning, so that no vMix is left running where
 nobody can see it. It refuses to start while the desktop still exists,
 which would mean something from an earlier run is still on it.
@@ -27,9 +28,9 @@ reopens, while it ran (vMix 30.0.0.38, 2026-12-09), which replaced Parker's
 last preset with a test's, and adding a Replay input wrote into the user's
 last Replay session. So this copies each file vmix-files.ps1 lists beside
 itself, with .interposer-backup appended, before vMix starts, and
-stop-vmix.ps1 puts them back. It refuses to start while a backup is still there, which would mean a
-run that was never stopped, so that a backup is never overwritten with a
-test's state.
+stop-vmix.ps1 puts them back. It refuses to start while a backup is still
+there, which would mean a run that was never stopped, so that a backup is
+never overwritten with a test's state.
 
 Stop vMix with stop-vmix.ps1 when done.
 
@@ -46,6 +47,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Preset = (Resolve-Path -LiteralPath $Preset).ProviderPath
+$presetInputs = ([xml] (Get-Content -LiteralPath $Preset -Raw)).SelectNodes('/XML/Input').Count
 
 if (Get-Process -Name vMix64, vMix -ErrorAction SilentlyContinue) {
     throw 'vMix is already running: one vMix at a time holds port 8088.'
@@ -79,11 +81,11 @@ try {
         if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { throw "vMix (process $id) exited while starting" }
         try {
             [xml]$state = (Invoke-WebRequest -Uri 'http://127.0.0.1:8088/api' -UseBasicParsing -TimeoutSec 2).Content
-            if ($state.vmix.preset -eq $Preset) { break }
+            if ($state.vmix.preset -eq $Preset -and $state.SelectNodes('/vmix/inputs/input').Count -ge $presetInputs) { break }
         } catch { }
         if ((Get-Date) -gt $deadline) {
             $windows = [HiddenDesktop]::Windows($Desktop) -join '; '
-            throw "vMix's API didn't answer with the preset loaded within $TimeoutSeconds s. Visible windows on its desktop: $windows"
+            throw "vMix's API didn't answer with the preset's $presetInputs inputs loaded within $TimeoutSeconds s. Visible windows on its desktop: $windows"
         }
         Start-Sleep -Seconds 1
     }
