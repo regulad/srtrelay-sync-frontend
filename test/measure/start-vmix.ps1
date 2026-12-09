@@ -24,9 +24,10 @@ which would mean something from an earlier run is still on it.
 vMix still runs as the user, on the user's own settings: it rewrote its
 user.config seconds after starting, and %APPDATA%\last.vmix, the preset it
 reopens, while it ran (vMix 30.0.0.38, 2026-12-09), which replaced Parker's
-last preset with a test's. So this copies both beside themselves, with
-.interposer-backup appended, before vMix starts, and stop-vmix.ps1 puts them
-back. It refuses to start while a backup is still there, which would mean a
+last preset with a test's, and adding a Replay input wrote into the user's
+last Replay session. So this copies each file vmix-files.ps1 lists beside
+itself, with .interposer-backup appended, before vMix starts, and
+stop-vmix.ps1 puts them back. It refuses to start while a backup is still there, which would mean a
 run that was never stopped, so that a backup is never overwritten with a
 test's state.
 

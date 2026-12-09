@@ -1,6 +1,7 @@
 <#
 vMix's HTTP API, for the measurements (AGENTS.md, "Measuring vMix"): vMix as
 it ships answers on port 8088 with no setup (vMix 30.0.0.38, 2026-12-09).
+Also the files a measurement gives vMix: its preset, and the run's folder.
 
 Import-Module ./test/measure/vmix.psm1
 #>
@@ -40,4 +41,57 @@ function Get-VMixInput {
     (Get-VMixState).vmix.inputs.input | Where-Object { $_.title -like $Title }
 }
 
-Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput
+function New-VMixSrtPreset {
+    # Writes a preset of -Count SRT inputs on loopback, for start-vmix.ps1 to
+    # open. AddInput can't add an SRT input, so a preset does (AGENTS.md,
+    # "Measuring vMix"). vMix numbers the inputs in order, from 1, and gives
+    # them keys and titles of its own ("SRT  10001"), whatever the preset
+    # says (vMix 30.0.0.38).
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [Parameter(Mandatory)] [int] $Count,
+        # The first input's port; the next input takes the next port, unless
+        # -SamePort, where every input takes -BasePort.
+        [Parameter(Mandatory)] [int] $BasePort,
+        # Each input listens; otherwise it calls.
+        [switch] $Listen,
+        [switch] $SamePort,
+        # Each input's SRT stream ID, {0} being its index; none if empty.
+        [string] $StreamIdFormat = '',
+        [int] $LatencyMs = 200,
+        # vMix's "Use Hardware Decoder"; Replay needs it off.
+        [switch] $HardwareDecoder
+    )
+    # StreamType is 200 for a caller and 201 for a listener. The clipping
+    # attributes are vMix's crop of each input: one it doesn't find is 0,
+    # which crops the input to nothing, so it shows black (measured with
+    # vMix 30.0.0.38, 2026-12-09).
+    $streamType = if ($Listen) { 201 } else { 200 }
+    $inputs = foreach ($i in 0..($Count - 1)) {
+        $port = if ($SamePort) { $BasePort } else { $BasePort + $i }
+        $streamId = if ($StreamIdFormat) { " SRTStreamID=`"$($StreamIdFormat -f $i)`"" } else { '' }
+        "  <Input Type=`"10000`" Key=`"$([guid]::NewGuid())`" OriginalTitle=`"tile $i`" StreamType=`"$streamType`"$streamId" +
+        " SRTPort=`"$port`" SRTLatencyMS=`"$LatencyMs`" SRTHardwareDecoder=`"$([bool]$HardwareDecoder)`"" +
+        ' SRTDecoderDelay="0" SRTAudioTrack="-1" SRTKeyLength="32" SRTIPv6="False"' +
+        ' VideoShader_ClippingX1="0" VideoShader_ClippingX2="1" VideoShader_ClippingY1="0" VideoShader_ClippingY2="1">127.0.0.1</Input>'
+    }
+    Set-Content -LiteralPath $Path -Value (@('<XML>', '  <Version>9</Version>') + $inputs + '</XML>')
+}
+
+function Remove-VMixWorkFolder {
+    # Removes a run's temporary folder once vMix has stopped. vMix may hold
+    # its files for a moment after it exits: removed at once, quietly, 13
+    # runs' folders were left, one of them with 1.25 GB of Replay recordings
+    # (2026-12-09). So this retries for -Seconds, then warns.
+    param([Parameter(Mandatory)] [string] $Path, [int] $Seconds = 30)
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while (Test-Path -LiteralPath $Path) {
+        try { Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop }
+        catch {
+            if ((Get-Date) -gt $deadline) { Write-Warning "couldn't remove $Path`: $_"; return }
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
+Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, Remove-VMixWorkFolder

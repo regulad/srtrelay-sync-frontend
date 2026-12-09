@@ -5,7 +5,12 @@
 #   [HiddenDesktop]::Exists(desktop) tells whether anything still holds it;
 #   [HiddenDesktop]::Windows(desktop) lists its visible windows, one
 #     "<process ID>`t<class>`t<title>" each, such as a dialog nobody can
-#     answer.
+#     answer;
+#   [HiddenDesktop]::Open(desktop) opens one that exists, never making one,
+#     and [HiddenDesktop]::Close(handle) closes that handle;
+#   [HiddenDesktop]::StartConsoleless(desktop, application, commandLine,
+#     directory) starts a console program on it with no console, so no
+#     terminal window opens anywhere, and returns its process ID.
 # A desktop lasts while a handle to it is open or a thread runs on it, so
 # once everything started on it has exited, Exists() is false.
 if (-not ('HiddenDesktop' -as [type])) {
@@ -48,19 +53,25 @@ public static class HiddenDesktop {
 
     const uint GENERIC_ALL = 0x10000000;
     const uint DESKTOP_READOBJECTS = 0x0001, DESKTOP_ENUMERATE = 0x0040;
+    const uint CREATE_NO_WINDOW = 0x08000000;
+
+    static PROCESS_INFORMATION Create(string desktop, string application, string commandLine, string directory, uint flags) {
+        var startup = new STARTUPINFO();
+        startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+        startup.lpDesktop = @"WinSta0\" + desktop;
+        PROCESS_INFORMATION information;
+        if (!CreateProcessW(application, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero,
+                false, flags, IntPtr.Zero, directory, ref startup, out information))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessW");
+        CloseHandle(information.hThread);
+        return information;
+    }
 
     public static int Start(string desktop, string application, string commandLine, string directory) {
         IntPtr handle = CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, GENERIC_ALL, IntPtr.Zero);
         if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateDesktopW");
         try {
-            var startup = new STARTUPINFO();
-            startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-            startup.lpDesktop = @"WinSta0\" + desktop;
-            PROCESS_INFORMATION information;
-            if (!CreateProcessW(application, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero,
-                    false, 0, IntPtr.Zero, directory, ref startup, out information))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessW");
-            CloseHandle(information.hThread);
+            PROCESS_INFORMATION information = Create(desktop, application, commandLine, directory, 0);
             // Until the program's first thread has attached to the desktop,
             // this handle is all that keeps the desktop alive: closed sooner,
             // the desktop goes, and the program exits as it starts (winver
@@ -71,6 +82,24 @@ public static class HiddenDesktop {
         } finally {
             CloseDesktop(handle);
         }
+    }
+
+    public static IntPtr Open(string desktop) {
+        IntPtr handle = OpenDesktopW(desktop, 0, false, GENERIC_ALL);
+        if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenDesktopW " + desktop);
+        return handle;
+    }
+
+    public static void Close(IntPtr handle) { CloseDesktop(handle); }
+
+    // Without CREATE_NO_WINDOW, a console program gets a console window,
+    // which Windows 11 may hand to Windows Terminal: a process of its own,
+    // which lpDesktop doesn't bind, so its window would likely open where the
+    // user sees it (inferred, not observed).
+    public static int StartConsoleless(string desktop, string application, string commandLine, string directory) {
+        PROCESS_INFORMATION information = Create(desktop, application, commandLine, directory, CREATE_NO_WINDOW);
+        CloseHandle(information.hProcess);
+        return information.dwProcessId;
     }
 
     public static bool Exists(string desktop) {

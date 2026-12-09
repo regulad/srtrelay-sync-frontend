@@ -21,6 +21,10 @@ vMix's SRT inputs call it. FFmpeg opens its outputs in order and starts
 sending once every one has been called. Its listening disturbed vMix's
 inputs every few seconds (AGENTS.md, "What the measurements found").
 
+With -Stop, it stops the FFmpeg that an earlier call started for
+-Address and -BasePort instead. A job running this script doesn't stop that
+FFmpeg when the job is stopped.
+
 .EXAMPLE
 ./test/measure/send-srt.ps1 -Count 4 -Seconds 120
 #>
@@ -46,9 +50,19 @@ param(
     # For a relay: every output goes to -BasePort, each with its own stream
     # ID, this format with the output's index for {0}, such as srtrelay's
     # `publish/tile{0}`. Without it, each output has a port of its own.
-    [string] $StreamIdFormat
+    [string] $StreamIdFormat,
+    [switch] $Stop
 )
 $ErrorActionPreference = 'Stop'
+
+if ($Stop) {
+    # Only this script's FFmpeg has both in its command line.
+    $target = "srt://$([regex]::Escape($Address)):$BasePort\b"
+    Get-CimInstance Win32_Process -Filter "Name = 'ffmpeg.exe'" |
+        Where-Object { $_.CommandLine -match 'qrencodesrc' -and $_.CommandLine -match $target } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    return
+}
 
 # -re paces each input at its own rate, so the two are lavfi inputs rather
 # than sources inside a graph, which -re can't reach. -t goes on the

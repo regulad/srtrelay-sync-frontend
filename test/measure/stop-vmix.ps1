@@ -23,6 +23,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# A helper of ui/invoke-helper.ps1's still running on the desktop: it has
+# no window, so the check below for windows left there wouldn't find it.
+$helpers = Join-Path $PSScriptRoot 'ui'
+Get-CimInstance Win32_Process -Filter "Name = 'pwsh.exe'" |
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($helpers) } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false -ErrorAction SilentlyContinue }
+
 # vMix's own processes, then any they started, such as its capture helpers.
 $running = @(Get-Process -Name vMix64, vMix -ErrorAction SilentlyContinue)
 foreach ($process in @($running)) {
@@ -31,7 +38,8 @@ foreach ($process in @($running)) {
 }
 if ($running) {
     $running | Stop-Process -Force -Confirm:$false -ErrorAction SilentlyContinue
-    $running | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+    # Each one: Wait-Process over several returned while vMix still ran.
+    foreach ($process in $running) { try { [void] $process.WaitForExit(30000) } catch { } }
 }
 
 . (Join-Path $PSScriptRoot 'vmix-files.ps1')

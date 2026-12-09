@@ -57,31 +57,14 @@ $rows = [int][Math]::Ceiling($Count / $columns)
 $tileWidth = [int](1920 / $columns)
 $tileHeight = [int](1080 / $rows)
 
-# The preset. StreamType is 200 for a caller and 201 for a listener (AGENTS.md).
-# The clipping attributes are vMix's crop of each input: one it doesn't find
-# is 0, which crops the input to nothing, so it shows black (measured with
-# vMix 30.0.0.38, 2026-12-09).
+# The preset: vMix's inputs listen when the sender calls them, and call it
+# (or srtrelay) otherwise.
 $folder = [IO.Directory]::CreateTempSubdirectory('interposer-')
 $preset = Join-Path $folder.FullName 'measure-srt.vmix'
 if ($SrtRelay) { $SenderMode = 'Caller' }
-$streamType = if ($SenderMode -eq 'Listener' -or $SrtRelay) { 200 } else { 201 }
-$inputs = foreach ($i in 0..($Count - 1)) {
-    $port = if ($SrtRelay) { $BasePort } else { $BasePort + $i }
-    $streamId = if ($SrtRelay) { " SRTStreamID=`"play/tile$i`"" } else { '' }
-    "  <Input Type=`"10000`" Key=`"$([guid]::NewGuid())`" OriginalTitle=`"tile $i`" StreamType=`"$streamType`"$streamId" +
-    " SRTPort=`"$port`" SRTLatencyMS=`"$LatencyMs`" SRTHardwareDecoder=`"$([bool]$HardwareDecoder)`"" +
-    ' SRTDecoderDelay="0" SRTAudioTrack="-1" SRTKeyLength="32" SRTIPv6="False"' +
-    ' VideoShader_ClippingX1="0" VideoShader_ClippingX2="1" VideoShader_ClippingY1="0" VideoShader_ClippingY2="1">127.0.0.1</Input>'
-}
-Set-Content -LiteralPath $preset -Value (@('<XML>', '  <Version>9</Version>') + $inputs + '</XML>')
+New-VMixSrtPreset -Path $preset -Count $Count -BasePort $BasePort -LatencyMs $LatencyMs -HardwareDecoder:$HardwareDecoder `
+    -Listen:($SenderMode -eq 'Caller' -and -not $SrtRelay) -SamePort:([bool]$SrtRelay) -StreamIdFormat $(if ($SrtRelay) { 'play/tile{0}' } else { '' })
 
-function Stop-Sender {
-    # Stop-Job doesn't stop the FFmpeg the job started: stop that by its
-    # command line, which only send-srt.ps1's FFmpeg has.
-    Get-CimInstance Win32_Process -Filter "Name = 'ffmpeg.exe'" |
-        Where-Object { $_.CommandLine -match 'qrencodesrc' -and $_.CommandLine -match "srt://127\.0\.0\.1:$BasePort" } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-}
 
 $capture = Join-Path $OutputFolder 'capture.mkv'
 $senderJob = $null
@@ -170,10 +153,10 @@ try {
     Invoke-VMixFunction StopExternal
 } finally {
     if ($senderJob) { Stop-Job $senderJob -ErrorAction SilentlyContinue; Remove-Job $senderJob -Force -ErrorAction SilentlyContinue }
-    Stop-Sender
+    & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort
     if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') }
     if ($relay) { Stop-Process -Id $relay.Id -Force -ErrorAction SilentlyContinue; $relay.WaitForExit(10000) | Out-Null }
-    Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-VMixWorkFolder -Path $folder.FullName
 }
 
 $frames = & (Join-Path $PSScriptRoot 'read-tiles.ps1') -Path $capture -Columns $columns -Rows $rows -Summary

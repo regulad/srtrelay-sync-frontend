@@ -122,17 +122,24 @@ build, then window capture, then a virtual camera.
   through x264 at CRF 23, decoded in every frame, and a tile delayed by two
   frames read two behind.
 - **The scripts,** in `test/measure/`, each with its use in its help:
-  `measure-srt.ps1` runs the SRT baseline from start to finish.
-  `send-srt.ps1` sends the numbered frames to several SRT inputs, encoded
-  once, from one FFmpeg, and `read-tiles.ps1` reads a recording's tiles
-  back, with the spreads, each tile's lag, and its repeats and skips.
-  `start-vmix.ps1` and `stop-vmix.ps1` start and stop vMix, and `vmix.psm1`
-  calls its API.
+  `measure-srt.ps1` runs the SRT baseline from start to finish, and
+  `measure-replay.ps1` the Replay measurement. `send-srt.ps1` sends the
+  numbered frames to several SRT inputs, encoded once, from one FFmpeg, and
+  `read-tiles.ps1` reads a recording's tiles back, with the spreads, each
+  tile's lag, and its repeats and skips. `start-vmix.ps1` and
+  `stop-vmix.ps1` start and stop vMix, and `vmix.psm1` calls its API and
+  writes its presets. `ui/` holds the helpers that work vMix's windows.
 - **vMix runs out of sight,** as the `hidden-desktop` skill describes, on
   the desktop `interposer-measure`: `hidden-desktop.ps1` holds the desktop
-  code that both scripts dot-source. The files vMix rewrites in Parker's
-  profile are `%APPDATA%\last.vmix` and its `user.config`
-  (`vmix-files.ps1` lists them).
+  code that the scripts dot-source. The files vMix rewrites in Parker's
+  profile are `%APPDATA%\last.vmix`, its `user.config`, and the session
+  files of his Replay sessions (`vmix-files.ps1` lists them, and says why).
+- **Its windows are worked from a helper on its desktop,** where a setting
+  has no API: `ui/invoke-helper.ps1` starts a helper there and stops it
+  however that ends, and the helper sends or posts window messages to vMix's
+  controls. Input from outside can't reach a desktop that isn't shown, and
+  `SwitchDesktop` would show it. `ui/window.ps1` says which messages vMix's
+  controls answered.
 - **vMix's API** answers on port 8088, which is why one vMix runs at a time.
   `AddInput` can't add an SRT input, so a measurement's inputs come from the
   preset `start-vmix.ps1` opens. In a preset, an SRT input is the element
@@ -155,18 +162,32 @@ build, then window capture, then a virtual camera.
   preset's `RecordingSettings` hold only the size and the frame rate. Never
   record into vMix's storage folder, or its fallback, `Documents\vMixStorage`:
   on Parker's machine, Nextcloud syncs both.
-- **Replay is set up only in a window:** `AddInput` takes nine types, none
-  of them Replay, and the help gives no function or preset element that
-  chooses its cameras. The Add Input window's Instant Replay tab does both:
-  a session folder, the recording format, eight camera dropdowns, then OK.
-  The session is kept in the folder, in a `replay.xml`, and a preset that
-  holds a Replay input needs that folder to load it (vMix staff, on its
-  forum, 2017 and 2024). Its users there say the folder can't change once
-  the input exists. `SavePreset` and `OpenPreset` save and load a preset.
+- **Replay is set up only in its windows:** `AddInput` takes nine types,
+  none of them Replay, and the help gives no function or preset element that
+  chooses its cameras. A preset that holds a Replay input needs the
+  session's folder to load it (vMix staff, on its forum, 2017 and 2024).
   Functions do the rest: recording, events, playback, and the quad view of
   four channels. Replay syncs its cameras by when their frames arrive, and
   its per-camera sync, in frames, applies to playback only. An SRT input it
-  records needs "Use Hardware Decoder" off.
+  records needs "Use Hardware Decoder" off. What vMix 30.0.0.38 did
+  (2026-12-09):
+  - The Add Input window's Instant Replay tab opens the session it proposes,
+    Parker's last, and saves its camera and quality choices into that
+    session as they're made. On OK, it makes the input on the folder its
+    text names, which must exist (`Directory Not Found`).
+  - A session is its folder's `replay2.xml`, with `data` and `music`
+    folders beside it. Camera `n` records to `stream-<start>-<n>.mpg`, and
+    a recording's files all start at the same instant (one `timestamp` and
+    start time for each in `replay2.xml`).
+  - In an empty folder, Replay made a session that recorded PAL 25p, and
+    choosing NTSC 59.94p in its settings window didn't change that. A
+    `replay2.xml` holding only the `video` element's format, written before
+    the input is added, set it: `measure-replay.ps1` writes one.
+  - Its cameras are set in its settings window, which the cog on its
+    controller opens. Until they are, `ReplayStartRecording` answers
+    `No Cameras have been configured`.
+  - The settings window says the session `was created in an older version
+    of vMix`, whether its folder was empty or held that file.
 - **The sender's rate matches vMix's,** so that only the two clocks' drift
   separates them. vMix on Parker's machine is set to 1920x1080 at 59.94:
   its `user.config` (`%LOCALAPPDATA%\StudioCoast_Pty_Ltd\vMix64.exe_Url_*`)
@@ -201,6 +222,18 @@ unless said otherwise, and 60 s a run.
   and the scripts have FFmpeg call.
 - **So SRT puts up to a frame between inputs that arrive together:** that's
   the bar for the other ways in.
+- **Replay recorded the four SRT inputs within a frame of each other,** with
+  the sender calling: in two 60 s runs of `measure-replay.ps1`, every
+  camera's frame matched the others' in one run, and three cameras trailed
+  the fourth by one frame throughout the other, with no repeats or skips.
+  Two 26 s runs with earlier versions of the scripts did the same. That's
+  the SRT baseline's spread: in these runs, Replay's recording added no
+  offset of its own.
+- **Not measured yet: Replay's playback of several cameras together.**
+  `ReplayQuadModeOn` left the Replay API's `channelMode` at `AB`. `vMix
+  Video` kept showing the main output whatever `SetOutputExternal2` chose,
+  and the device `vMix Video External 2` showed only color bars, likely
+  because External 2 is off in vMix's settings (not checked).
 
 ## Prior art
 
