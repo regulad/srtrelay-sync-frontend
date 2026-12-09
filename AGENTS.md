@@ -109,8 +109,9 @@ confirmed the order (2026-12-09): SRT on loopback first, the baseline, which
 takes nothing to build, then window capture, then a virtual camera. Then he
 asked that audio count too (2026-12-09). A window or a camera carries none,
 so either would need an audio path of its own, kept in step apart from the
-video: after SRT comes OMT, which carries both, and the other two are
-measured only if SRT and OMT both fall short.
+video. OMT carries both, but in a codec of its own, so the interposer would
+decode every stream for it, and it isn't a GPU path. Which way in comes
+after SRT isn't decided: OMT was proposed (2026-12-09).
 
 - **The method:** one process hands every input the same frame at the same
   instant, each frame carrying its number as a QR code. vMix shows the
@@ -236,7 +237,9 @@ unless said otherwise, and 60 s a run.
   called srtrelay, as in Parker's productions (two runs). Each direct run
   was disturbed once: in one, the spread reached 8 frames for under a
   second; in the other, the output skipped 1 to 5 frames at a time for 13 s,
-  with a spread of up to 2.
+  with a spread of up to 2. Four more direct runs, with audio, stayed within
+  a frame but for one frame of one run, and in the last two, every tile
+  skipped a frame at once about 20 times.
 - **With FFmpeg listening and vMix's inputs calling it,** the inputs came
   apart every few seconds. In a run with the hardware decoder on, the output
   skipped 10 or 11 frames every 4.6 to 4.9 s, and after each skip two inputs
@@ -246,42 +249,49 @@ unless said otherwise, and 60 s a run.
   and the scripts have FFmpeg call.
 - **So SRT puts up to a frame between inputs that arrive together:** that's
   the bar for the other ways in.
-- **Replay recorded the four SRT inputs within a frame of each other,** with
-  the sender calling: in two 60 s runs of `measure-replay.ps1`, every
-  camera's frame matched the others' in one run, and three cameras trailed
-  the fourth by one frame throughout the other, with no repeats or skips.
-  Two 26 s runs with earlier versions of the scripts did the same. That's
-  the SRT baseline's spread: in these runs, Replay's recording added no
-  offset of its own.
-- **vMix's output kept the SRT inputs' audio together in one run of two.**
-  In two 60 s runs of `measure-srt.ps1`, the four inputs' audio stayed
-  within 1.4 ms of each other throughout one. In the other, three stayed
-  within 0.1 ms, and the fourth's slipped 20.0 ms later 14 s in, and stayed
-  there to the end, while its video didn't move. Each input's audio
-  followed its video by 61 to 66 ms, and the slipped input's by 82 ms, but
-  that includes the paths of vMix's two DirectShow devices, which the
-  capture can't tell apart.
-- **Replay recorded the SRT inputs' audio together in one run of two.** In
-  two 60 s runs of `measure-replay.ps1`, the four cameras' audio was within
-  0.1 ms of each other, 1.3 ms ahead of their video, in one. In the other,
-  three cameras' audio was within 0.1 ms, 8.2 ms ahead of their video, and
-  the fourth's 21.8 ms behind its video, 30.0 ms after the others',
-  throughout. Its session file gave every camera the same start; that run
-  didn't record its files' own starts, and the next run's files all started
-  both streams at 0.1 s.
+- **Replay recorded the four SRT inputs within a frame of each other in four
+  60 s runs of six,** with the sender calling. In the two runs of
+  `measure-replay.ps1` before audio, every camera's frame matched the
+  others' in one, and three cameras trailed the fourth by one frame
+  throughout the other. Of four runs with audio, two matched, but for one
+  frame in one. In the other two, two cameras trailed the others by 2 frames
+  throughout one, and one camera by 7 frames throughout the other. Two 26 s
+  runs with earlier versions of the scripts stayed within a frame. So
+  Replay's recording mostly keeps the SRT baseline's spread, but not always.
+- **vMix's output kept the SRT inputs' audio together in two runs of four.**
+  In four 60 s runs of `measure-srt.ps1`, the four inputs' audio stayed
+  within 1.4 ms of each other throughout two. In each of the other two, one
+  or two inputs' audio was 20.0 ms after the others': one input's from 14 s
+  in, in one run; one input's from the start and another's from 11 s in,
+  in the other. Each stayed there to the end, while its video didn't move.
+  How far an input's audio followed its video in the output, 18 to 82 ms,
+  moved with the output's own skips, and includes the paths of vMix's two
+  DirectShow devices, which the capture can't tell apart.
+- **Replay recorded the SRT inputs' audio together in one run of four.** In
+  four 60 s runs of `measure-replay.ps1`, the four cameras' audio was
+  within 0.1 ms of each other in one. In each of the other three, one or two
+  cameras' audio was after the others' by the same amount throughout:
+  30.0, 21.4 and 128.0 ms. The same cameras' video trailed too in the runs
+  of 21.4 and 128.0 ms, by 2 and 7 frames (33.4 and 116.8 ms). A camera's
+  audio in step was 1.3 to 17.2 ms ahead of its video, from run to run.
+  The first run didn't record its files' own starts, though its
+  session file gave every camera the same start; in the other three, every
+  file started both streams at 0.1 s. 128.0 ms is six of AAC's frames of
+  1024 samples (21.3 ms), and 21.4 ms about one.
 - **So vMix doesn't hold SRT inputs' audio together as it holds their
-  video:** in one run of two, in its output and in Replay alike, one
-  input's audio stood 20 or 30 ms from the others', more than a frame, and
-  stayed there. Whether the sender set it off isn't known: one FFmpeg sends
-  every input, but each input's audio is paced by its own input, with
-  `-re`. The other ways in have that to beat for audio, as a frame for
-  video.
-- **Replay's playback of several cameras together isn't measured:** what
-  Replay records is in step, so Parker dropped it (2026-12-09). What was
-  tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at `AB`.
-  `vMix Video` kept showing the main output whatever `SetOutputExternal2`
-  chose, and the device `vMix Video External 2` showed only color bars,
-  likely because External 2 is off in vMix's settings (not checked).
+  video:** in five runs of eight, in its output and in Replay alike, one or
+  two inputs' audio stood 20 to 128 ms from the others', more than a frame,
+  and stayed there. It isn't the sender's pacing: in the last two runs of
+  each, one `lavfi` input made the video and every audio track, paced by
+  one `-re`, and three of those four did it. The other ways in have that to
+  beat for audio, as a frame for video.
+- **Replay's playback of several cameras together isn't measured:** Parker
+  dropped it (2026-12-09), when Replay's recordings had been in step. What
+  was tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at
+  `AB`. `vMix Video` kept showing the main output whatever
+  `SetOutputExternal2` chose, and the device `vMix Video External 2` showed
+  only color bars, likely because External 2 is off in vMix's settings (not
+  checked).
 
 ## Prior art
 

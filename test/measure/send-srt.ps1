@@ -72,11 +72,16 @@ if ($Stop) {
     return
 }
 
-# -re paces each input at its own rate, so the two are lavfi inputs rather
-# than sources inside a graph, which -re can't reach. -t goes on the
-# inputs: before an output, it would end that output alone.
+# One lavfi input makes the video and every output's audio: its graph's
+# outputs, out0 for the video and out1 on for the audio, are the input's
+# streams, so one -re paces them all, on one clock, and no difference in
+# pacing between the outputs reaches vMix. -re can't reach a source inside
+# -filter_complex, and -t goes on the input: before an output, it would end
+# that output alone.
 $duration = if ($Seconds -gt 0) { @('-t', "$Seconds") } else { @() }
 . (Join-Path $PSScriptRoot 'audio-marks.ps1')
+$sources = @("qrencodesrc=text='%{n}':rate=${Rate}:q=720:Q=800:level=M[out0]") +
+    @(foreach ($i in 0..($Count - 1)) { "$(Get-MarkSource -Index $i -Count $Count -Rate $Rate)[out$($i + 1)]" })
 # The tee muxer's outputs, in order: each its own MPEG-TS muxer, writing the
 # video and its own audio track to its SRT port.
 $outputs = foreach ($i in 0..($Count - 1)) {
@@ -88,13 +93,12 @@ $outputs = foreach ($i in 0..($Count - 1)) {
 if ($Record) { $outputs += "[f=mpegts]$($Record -replace '\\', '/')" }
 $arguments = @(
     '-hide_banner', '-loglevel', 'warning', '-stats'
-    @('-re') + $duration + @('-f', 'lavfi', '-i', "qrencodesrc=text='%{n}':rate=${Rate}:q=720:Q=800:level=M")
-    foreach ($i in 0..($Count - 1)) { @('-re') + $duration + @('-f', 'lavfi', '-i', (Get-MarkSource -Index $i -Count $Count -Rate $Rate)) }
+    @('-re') + $duration + @('-f', 'lavfi', '-i', ($sources -join ';'))
     # 1920x1080, as OBS sends, with a 720-pixel code in the middle; in a 2x2
     # tile it's 360 pixels across, which quirc reads (AGENTS.md).
     '-filter_complex', '[0:v]format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:white[v]'
     '-map', '[v]'
-    foreach ($i in 0..($Count - 1)) { '-map', "$($i + 1):a" }
+    foreach ($i in 0..($Count - 1)) { '-map', "0:a:$i" }
     '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
     '-b:v', '6M', '-maxrate', '6M', '-bufsize', '6M', '-g', '120',
     '-c:a', 'aac', '-b:a', '128k',
