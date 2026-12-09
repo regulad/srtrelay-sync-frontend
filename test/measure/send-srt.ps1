@@ -5,16 +5,21 @@ Sends the same numbered frames to several SRT inputs at once, from one FFmpeg.
 .DESCRIPTION
 The baseline of AGENTS.md's "Measuring vMix": one FFmpeg process makes each
 frame once, a QR code of its number (FFmpeg's qrencodesrc, `%{n}`) on white,
-and encodes and sends it to every output as it's made, so every input gets
-frame n at the same instant, from one clock. Each output is MPEG-TS over SRT,
-as OBS's SRT output is, with a silent stereo AAC track beside the video.
+encodes it once, and its tee muxer writes the same packets to every output
+as they're made. So every input gets the same bitstream, frame n at the same
+instant, from one clock, and nothing that differs between the inputs comes
+from the sender. Separate encoders per output put up to a few milliseconds
+between them. Each output is MPEG-TS over SRT, as OBS's SRT output is, with
+a silent stereo AAC track beside the video.
 
-With -Mode Listener (the default), each output listens on
-<Address>:<port>, from -BasePort up, and vMix's SRT inputs call it, as they
-call srtrelay in Parker's productions. FFmpeg opens its outputs in order and
-starts sending once every one has been called. With -Mode Caller, each
-output calls vMix's SRT input in listener mode, which must be listening
-first: FFmpeg stops if a call isn't answered.
+With -Mode Caller (the default), each output calls vMix's SRT input in
+listener mode, which must be listening first: FFmpeg stops if a call isn't
+answered. With -StreamIdFormat, every output calls <Address>:<BasePort>
+instead, with its own stream ID, as srtrelay takes them. With -Mode
+Listener, each output listens on <Address>:<port>, from -BasePort up, and
+vMix's SRT inputs call it. FFmpeg opens its outputs in order and starts
+sending once every one has been called. Its listening disturbed vMix's
+inputs every few seconds (AGENTS.md, "What the measurements found").
 
 .EXAMPLE
 ./test/measure/send-srt.ps1 -Count 4 -Seconds 120
@@ -23,9 +28,9 @@ first: FFmpeg stops if a call isn't answered.
 param(
     # How many SRT outputs.
     [ValidateRange(1, 16)] [int] $Count = 4,
-    # Who calls whom: Listener, FFmpeg listens and vMix calls; Caller,
-    # FFmpeg calls vMix.
-    [ValidateSet('Listener', 'Caller')] [string] $Mode = 'Listener',
+    # Who calls whom: Caller, FFmpeg calls vMix or a relay; Listener, FFmpeg
+    # listens and vMix calls.
+    [ValidateSet('Listener', 'Caller')] [string] $Mode = 'Caller',
     # Where FFmpeg listens, or where vMix's inputs listen.
     [string] $Address = '127.0.0.1',
     # The first output's port; the others count up from it.
@@ -37,37 +42,38 @@ param(
     # SRT's latency, which caller and listener agree on by taking the larger.
     [int] $LatencyMs = 200,
     # How long to send; 0 sends until FFmpeg is stopped.
-    [int] $Seconds = 0
+    [int] $Seconds = 0,
+    # For a relay: every output goes to -BasePort, each with its own stream
+    # ID, this format with the output's index for {0}, such as srtrelay's
+    # `publish/tile{0}`. Without it, each output has a port of its own.
+    [string] $StreamIdFormat
 )
 $ErrorActionPreference = 'Stop'
 
-# 1920x1080, as OBS sends, with a 720-pixel code in the middle; in a 2x2
-# tile it's 360 pixels across, which quirc reads (AGENTS.md).
-$labels = 0..($Count - 1)
-$graph = '[0:v]format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:white,' +
-    "split=$Count$(($labels | ForEach-Object { "[v$_]" }) -join '');" +
-    "[1:a]asplit=$Count$(($labels | ForEach-Object { "[a$_]" }) -join '')"
-
 # -re paces each input at its own rate, so the two are lavfi inputs rather
-# than sources inside the graph, which -re can't reach. -t goes on the
+# than sources inside a graph, which -re can't reach. -t goes on the
 # inputs: before an output, it would end that output alone.
 $duration = if ($Seconds -gt 0) { @('-t', "$Seconds") } else { @() }
+# The tee muxer's outputs, in order: each its own MPEG-TS muxer, writing to
+# its SRT port.
+$outputs = foreach ($i in 0..($Count - 1)) {
+    $port = if ($StreamIdFormat) { $BasePort } else { $BasePort + $i }
+    $streamId = if ($StreamIdFormat) { "&streamid=$([uri]::EscapeDataString(($StreamIdFormat -f $i)))" } else { '' }
+    "[f=mpegts]srt://${Address}:${port}?mode=$($Mode.ToLowerInvariant())&latency=$($LatencyMs * 1000)&pkt_size=1316$streamId"
+}
 $arguments = @(
     '-hide_banner', '-loglevel', 'warning', '-stats'
     @('-re') + $duration + @('-f', 'lavfi', '-i', "qrencodesrc=text='%{n}':rate=${Rate}:q=720:Q=800:level=M")
     @('-re') + $duration + @('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo')
-    '-filter_complex', $graph
+    # 1920x1080, as OBS sends, with a 720-pixel code in the middle; in a 2x2
+    # tile it's 360 pixels across, which quirc reads (AGENTS.md).
+    '-filter_complex', '[0:v]format=yuv420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:white[v]'
+    '-map', '[v]', '-map', '1:a'
+    '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
+    '-b:v', '6M', '-maxrate', '6M', '-bufsize', '6M', '-g', '120',
+    '-c:a', 'aac', '-b:a', '128k',
+    '-f', 'tee', ($outputs -join '|')
 )
-foreach ($i in $labels) {
-    $url = "srt://${Address}:$($BasePort + $i)?mode=$($Mode.ToLowerInvariant())&latency=$($LatencyMs * 1000)&pkt_size=1316"
-    $arguments += @(
-        '-map', "[v$i]", '-map', "[a$i]",
-        '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency',
-        '-b:v', '6M', '-maxrate', '6M', '-bufsize', '6M', '-g', '120',
-        '-c:a', 'aac', '-b:a', '128k',
-        '-f', 'mpegts', $url
-    )
-}
 Write-Verbose "ffmpeg $($arguments -join ' ')"
 & ffmpeg @arguments
 if ($LASTEXITCODE -ne 0) { throw "FFmpeg exited with $LASTEXITCODE" }

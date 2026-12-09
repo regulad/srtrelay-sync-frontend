@@ -122,10 +122,12 @@ build, then window capture, then a virtual camera.
   through x264 at CRF 23, decoded in every frame, and a tile delayed by two
   frames read two behind.
 - **The scripts,** in `test/measure/`, each with its use in its help:
-  `send-srt.ps1` sends the numbered frames to several SRT inputs from one
-  FFmpeg, and `read-tiles.ps1` reads a recording's tiles back, with the
-  spreads, each tile's lag, and its repeats and skips. `start-vmix.ps1` and
-  `stop-vmix.ps1` start and stop vMix, and `vmix.psm1` calls its API.
+  `measure-srt.ps1` runs the SRT baseline from start to finish.
+  `send-srt.ps1` sends the numbered frames to several SRT inputs, encoded
+  once, from one FFmpeg, and `read-tiles.ps1` reads a recording's tiles
+  back, with the spreads, each tile's lag, and its repeats and skips.
+  `start-vmix.ps1` and `stop-vmix.ps1` start and stop vMix, and `vmix.psm1`
+  calls its API.
 - **vMix runs out of sight,** as the `hidden-desktop` skill describes, on
   the desktop `interposer-measure`: `hidden-desktop.ps1` holds the desktop
   code that both scripts dot-source. The files vMix rewrites in Parker's
@@ -136,11 +138,35 @@ build, then window capture, then a virtual camera.
   preset `start-vmix.ps1` opens. In a preset, an SRT input is the element
   `<Input>` with `Type="10000"`, whose `StreamType` is 200 for a caller,
   201 for a listener (which binds every address, whatever host it names)
-  and 202 for rendezvous (measured in vMix 30.0.0.38). It's the Trial
+  and 202 for rendezvous (measured in vMix 30.0.0.38). An input shows black
+  unless the preset sets its crop, `VideoShader_ClippingX2` and
+  `VideoShader_ClippingY2`, to 1: one that's missing is 0. It's the Trial
   edition, which has Pro's features.
+- **The tiles** are layers of a color input that `AddInput` adds
+  (`Colour|#FFFFFF`): `SetLayer` puts an input on a layer, and
+  `SetLayer<N>Rectangle` places it, in pixels of the 1920x1080 output.
 - **vMix's output is read from its External output,** whose DirectShow
-  device, `vMix Video`, offers only 1280x720 at 59.94. Never record into
-  vMix's storage folder: on Parker's machine, it's one Nextcloud syncs.
+  device, `vMix Video`, offers only 1280x720 at 59.94. A capture of it that
+  falls behind holds up vMix's renderer, and so changes what it measures:
+  `measure-srt.ps1` says how, and how its capture avoids it. `quirc` can't
+  read 720p frames as fast as they come, so they're recorded first.
+- **vMix's own recorder can't be set up through its API:** no function sets
+  its format, folder, or file name (vMix staff, on its forum, 2022), and a
+  preset's `RecordingSettings` hold only the size and the frame rate. Never
+  record into vMix's storage folder, or its fallback, `Documents\vMixStorage`:
+  on Parker's machine, Nextcloud syncs both.
+- **Replay is set up only in a window:** `AddInput` takes nine types, none
+  of them Replay, and the help gives no function or preset element that
+  chooses its cameras. The Add Input window's Instant Replay tab does both:
+  a session folder, the recording format, eight camera dropdowns, then OK.
+  The session is kept in the folder, in a `replay.xml`, and a preset that
+  holds a Replay input needs that folder to load it (vMix staff, on its
+  forum, 2017 and 2024). Its users there say the folder can't change once
+  the input exists. `SavePreset` and `OpenPreset` save and load a preset.
+  Functions do the rest: recording, events, playback, and the quad view of
+  four channels. Replay syncs its cameras by when their frames arrive, and
+  its per-camera sync, in frames, applies to playback only. An SRT input it
+  records needs "Use Hardware Decoder" off.
 - **The sender's rate matches vMix's,** so that only the two clocks' drift
   separates them. vMix on Parker's machine is set to 1920x1080 at 59.94:
   its `user.config` (`%LOCALAPPDATA%\StudioCoast_Pty_Ltd\vMix64.exe_Url_*`)
@@ -149,7 +175,32 @@ build, then window capture, then a virtual camera.
   separator: run FFmpeg from the folder and give `metadata=print:file=` a
   relative path. `-re` and `-t` are input options here: `-re` can't reach a
   source inside `-filter_complex`, and `-t` before an output ends that output
-  alone.
+  alone. In FFmpeg 9.1, `-thread_queue_size` is an output option, the size
+  of a muxer's queue.
+
+## What the measurements found
+
+All on Parker's machine on 2026-12-09, with vMix 30.0.0.38 at 1920x1080 and
+59.94, four SRT inputs, 200 ms of SRT latency, the hardware decoder off
+unless said otherwise, and 60 s a run.
+
+- **With the sender calling, SRT keeps the inputs within a frame of each
+  other.** Each input trailed the newest by 0 or 1 frame, mostly the same
+  through a run, and which inputs trailed changed from run to run. That held
+  where FFmpeg called vMix's inputs (two runs), and where vMix's inputs
+  called srtrelay, as in Parker's productions (two runs). Each direct run
+  was disturbed once: in one, the spread reached 8 frames for under a
+  second; in the other, the output skipped 1 to 5 frames at a time for 13 s,
+  with a spread of up to 2.
+- **With FFmpeg listening and vMix's inputs calling it,** the inputs came
+  apart every few seconds. In a run with the hardware decoder on, the output
+  skipped 10 or 11 frames every 4.6 to 4.9 s, and after each skip two inputs
+  ran 12 or 13 frames behind for up to 31 frames. In one with it off, single
+  inputs ran 13 or 14 frames behind for up to 396 frames. vMix's inputs
+  called srtrelay without any of that, so it comes from FFmpeg's listener,
+  and the scripts have FFmpeg call.
+- **So SRT puts up to a frame between inputs that arrive together:** that's
+  the bar for the other ways in.
 
 ## Prior art
 
