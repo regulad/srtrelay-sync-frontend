@@ -11,7 +11,11 @@ finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
    folder holding a session file that sets only the recording format:
    vMix's own output size and frame interval, read from its user.config
    (below).
-2. It starts vMix on the preset, out of sight (start-vmix.ps1), and the
+2. It attaches beamdump's speaker, which plays nowhere (beamdump.ps1), and
+   starts vMix on the preset, out of sight (start-vmix.ps1), playing its
+   Master Output to the speaker and its Headphones to none
+   (New-VMixAudioOutputSetting), and checks that vMix plays to no other
+   device, so that nothing it plays is heard. Then it starts the
    sender, which sends every input the same QR-numbered frames at the same
    instant, at vMix's own frame rate, each with its own audio marks
    (audio-marks.ps1): send-srt.ps1, which calls SRT's inputs, or
@@ -24,13 +28,14 @@ finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
    (ui/add-replay.ps1), and chooses the inputs as its cameras
    (ui/configure-replay.ps1): vMix's API can do neither.
 5. It records for -Seconds (ReplayStartRecording, ReplayStopRecording).
-6. However that goes, it stops the sender and vMix (stop-vmix.ps1).
+6. However that goes, it stops the sender, vMix (stop-vmix.ps1), and then
+   beamdump, which vMix mustn't outlive.
 7. It tiles the cameras' recordings into recorded.mkv in -OutputFolder,
    frame i of each side by side: Replay starts every camera's file at the
    same instant (the session file gives them one start), so frame i of each
    is the same moment to Replay. It reads the tiles (read-tiles.ps1) into
-   frames.csv, prints the summary, and writes the run's settings to run.json
-   and the session file vMix wrote to replay2.xml.
+   frames.csv, prints the summary, and writes the run's settings to run.json,
+   with what beamdump took, and the session file vMix wrote to replay2.xml.
 8. It reads the audio marks in each camera's file, pairs each with the
    frame of that camera that shows its number, and prints how far each
    camera's audio is from its video, and how far apart the cameras' audio
@@ -50,10 +55,10 @@ session file holding only the format, it recorded that (vMix 30.0.0.38,
 #>
 [CmdletBinding()]
 param(
-    # Where recorded.mkv, frames.csv, marks.csv, run.json, replay2.xml and
-    # ui.log go, and for OMT, the sender's log, send.log, and libomt's, in
-    # omt. Never vMix's storage folder, which Nextcloud syncs on Parker's
-    # machine.
+    # Where recorded.mkv, frames.csv, marks.csv, run.json, replay2.xml,
+    # ui.log and beamdump.log go, and for OMT, the sender's log, send.log,
+    # and libomt's, in omt. Never vMix's storage folder, which Nextcloud
+    # syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
     [ValidateSet('SRT', 'OMT')] [string] $Transport = 'SRT',
     # Replay's settings window offers six cameras; FFmpeg's xstack, which
@@ -78,6 +83,7 @@ $OutputFolder = (New-Item -ItemType Directory -Force -Path $OutputFolder).FullNa
 Import-Module (Join-Path $PSScriptRoot 'vmix.psm1') -Force
 . (Join-Path $PSScriptRoot 'vmix-files.ps1')
 . (Join-Path $PSScriptRoot 'audio-marks.ps1')
+. (Join-Path $PSScriptRoot 'beamdump.ps1')
 
 # vMix's output format, from its settings: FrameRate is a frame's length in
 # 100 ns units, and OutputSize its width x height (AGENTS.md).
@@ -113,6 +119,8 @@ try {
         "<bitRate>$BitRate</bitRate><fieldOrder>0</fieldOrder><fileFormat>0</fileFormat></video></replay>")
 
     $senderJob = $null
+    $beamdump = $null
+    $beamdumpLog = Join-Path $OutputFolder 'beamdump.log'
     $vmixStarted = $false
     try {
         if ($Transport -eq 'OMT') {
@@ -124,8 +132,11 @@ try {
         } else {
             New-VMixSrtPreset -Path $preset -Count $Count -BasePort $BasePort -LatencyMs $LatencyMs -Listen
         }
-        & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset | Out-Null
+        $beamdump = Start-Beamdump -Log $beamdumpLog
+        $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset `
+            -Setting (New-VMixAudioOutputSetting -MasterOutput $beamdump.Speaker -Headphones None)
         $vmixStarted = $true
+        Assert-PlaysOnlyToBeamdump $vmix.Id $beamdump.Speaker
         $state = Get-VMixState
         $run.VMix = "$($state.vmix.version) $($state.vmix.edition)"
         if ($Transport -eq 'SRT') {
@@ -181,6 +192,10 @@ try {
         if ($Transport -eq 'OMT') { & (Join-Path $PSScriptRoot 'send-omt.ps1') -Stop }
         else { & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort }
         if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') }
+        if ($beamdump) {
+            $stopped = @(Stop-Beamdump $beamdump)
+            $run.Beamdump = @(Get-Content -LiteralPath $beamdumpLog -Tail 1) + $stopped
+        }
     }
 
     # Camera n records to stream-<start>-<n>.mpg, in the session folder.

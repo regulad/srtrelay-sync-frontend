@@ -43,7 +43,11 @@ param(
     [string] $VMix = 'C:\Program Files (x86)\vMix\vMix64.exe',
     # The desktop's name, in the interactive window station, WinSta0.
     [string] $Desktop = 'interposer-measure',
-    [int] $TimeoutSeconds = 60
+    [int] $TimeoutSeconds = 60,
+    # Settings to write into vMix's user.config, by name, before it starts,
+    # such as what New-VMixAudioOutputSetting (vmix.psm1) returns. The file is
+    # backed up first, so stop-vmix.ps1 takes them out again.
+    [hashtable] $Setting = @{}
 )
 $ErrorActionPreference = 'Stop'
 $Preset = (Resolve-Path -LiteralPath $Preset).ProviderPath
@@ -71,6 +75,13 @@ $started = $false
 try {
     foreach ($file in Get-VMixUserFile) {
         if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination "$file.interposer-backup" }
+    }
+    if ($Setting.Count) {
+        # vMix reads the user.config in the folder named for its version.
+        $version = (Get-Item -LiteralPath $VMix).VersionInfo.FileVersion
+        $config = Get-VMixUserFile | Where-Object { (Split-Path -Leaf $_) -eq 'user.config' -and (Split-Path -Leaf (Split-Path $_)) -eq $version }
+        if (-not $config) { throw "no user.config for vMix ${version}: start vMix once by hand, so that it writes one" }
+        Set-VMixUserSetting $config $Setting
     }
 
     $id = [HiddenDesktop]::Start($Desktop, $VMix, "`"$VMix`" `"$Preset`"", (Split-Path -LiteralPath $VMix))

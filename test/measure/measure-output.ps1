@@ -7,7 +7,11 @@ The output measurement of AGENTS.md's "Measuring vMix", from start to
 finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
 
 1. It writes a preset of the inputs, in a temporary folder.
-2. It starts vMix on it, out of sight (start-vmix.ps1), and the sender,
+2. It attaches beamdump's speaker, which plays nowhere (beamdump.ps1), and
+   starts vMix on the preset, out of sight (start-vmix.ps1), playing its
+   Master Output to the speaker and its Headphones to none
+   (New-VMixAudioOutputSetting), and checks that vMix plays to no other
+   device, so that nothing it plays is heard. Then it starts the sender,
    which sends every input the same QR-numbered frames at the same instant,
    each with its own audio marks (audio-marks.ps1): send-srt.ps1 for SRT,
    send-omt.ps1 for OMT. OMT's sender starts first, since the preset names
@@ -21,9 +25,11 @@ finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
    `vMix Video` (1280x720 at 59.94, the only mode it offers) and `vMix
    Audio` (the master mix, 48 kHz stereo), losslessly for -Seconds, to
    capture.mkv in -OutputFolder.
-6. However that goes, it stops the sender and vMix (stop-vmix.ps1).
+6. However that goes, it stops the sender, vMix (stop-vmix.ps1), and then
+   beamdump, which vMix mustn't outlive.
 7. It reads the capture's tiles (read-tiles.ps1) into frames.csv, prints
-   the summary, and writes the run's settings to run.json.
+   the summary, and writes the run's settings to run.json, with what
+   beamdump took.
 8. It reads the audio marks in the mix, names each one's input by its place
    in the cycle, pairs it with the frame of that input's tile that shows
    its number, and prints how far each input's audio is from its video, and
@@ -48,9 +54,9 @@ publishes each stream as `publish/tile<i>`, and vMix's inputs play them as
 #>
 [CmdletBinding()]
 param(
-    # Where capture.mkv, frames.csv, marks.csv and run.json go, and for OMT,
-    # the sender's log, send.log, and libomt's, in omt. Never vMix's storage
-    # folder, which Nextcloud syncs on Parker's machine.
+    # Where capture.mkv, frames.csv, marks.csv, run.json and beamdump.log go,
+    # and for OMT, the sender's log, send.log, and libomt's, in omt. Never
+    # vMix's storage folder, which Nextcloud syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
     [ValidateSet('SRT', 'OMT')] [string] $Transport = 'SRT',
     [ValidateRange(1, 9)] [int] $Count = 4,
@@ -71,6 +77,7 @@ $ErrorActionPreference = 'Stop'
 $OutputFolder = (New-Item -ItemType Directory -Force -Path $OutputFolder).FullName
 Import-Module (Join-Path $PSScriptRoot 'vmix.psm1') -Force
 . (Join-Path $PSScriptRoot 'audio-marks.ps1')
+. (Join-Path $PSScriptRoot 'beamdump.ps1')
 # The sender's frame rate: vMix's own, 59.94 (AGENTS.md).
 $rate = '60000/1001'
 
@@ -85,6 +92,8 @@ $capture = Join-Path $OutputFolder 'capture.mkv'
 $senderLog = Join-Path $OutputFolder 'send.log'
 $senderJob = $null
 $relay = $null
+$beamdump = $null
+$beamdumpLog = Join-Path $OutputFolder 'beamdump.log'
 $vmixStarted = $false
 $run = [ordered]@{ Started = (Get-Date).ToString('o'); Transport = $Transport; Count = $Count; Seconds = $Seconds; Columns = $columns; Rows = $rows }
 if ($Transport -eq 'SRT') {
@@ -136,8 +145,11 @@ try {
             Start-Sleep -Seconds 2
         }
     }
-    & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset | Out-Null
+    $beamdump = Start-Beamdump -Log $beamdumpLog
+    $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset `
+        -Setting (New-VMixAudioOutputSetting -MasterOutput $beamdump.Speaker -Headphones None)
     $vmixStarted = $true
+    Assert-PlaysOnlyToBeamdump $vmix.Id $beamdump.Speaker
     if ($Transport -eq 'SRT' -and $SenderMode -eq 'Caller' -and -not $SrtRelay) { $senderJob = Start-Job -ScriptBlock $send -ArgumentList $senderArguments }
     $state = Get-VMixState
     $run.VMix = "$($state.vmix.version) $($state.vmix.edition)"
@@ -195,6 +207,10 @@ try {
     if ($Transport -eq 'OMT') { & (Join-Path $PSScriptRoot 'send-omt.ps1') -Stop }
     else { & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort }
     if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') }
+    if ($beamdump) {
+        $stopped = @(Stop-Beamdump $beamdump)
+        $run.Beamdump = @(Get-Content -LiteralPath $beamdumpLog -Tail 1) + $stopped
+    }
     if ($relay) { Stop-Process -Id $relay.Id -Force -ErrorAction SilentlyContinue; $relay.WaitForExit(10000) | Out-Null }
     Remove-VMixWorkFolder -Path $folder.FullName
 }

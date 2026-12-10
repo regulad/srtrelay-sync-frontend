@@ -102,6 +102,28 @@ function New-VMixOmtPreset {
     Set-Content -LiteralPath $Path -Value (@('<XML>', '  <Version>9</Version>') + $inputs + '</XML>')
 }
 
+function New-VMixAudioOutputSetting {
+    # The setting of vMix's user.config that names the devices it plays its
+    # Master Output and Headphones to, for start-vmix.ps1's -Setting. The help
+    # gives no function that sets them, and vMix applies a change of them only
+    # when it starts: on OK, its Settings window asked "Restart vMix to apply
+    # changes?" (AGENTS.md, "Measuring vMix"). It saved them then as
+    # AudioBusSettingsXML: a channel count, a first channel and a device for
+    # each of nine buses, Master, Headphones, then A to G, which this leaves
+    # at None, as vMix did (vMix 30.0.0.38, 2026-12-10). Each device is named
+    # as that window lists it: as Windows names it, or `None`, or
+    # `Default Windows Playback Device`.
+    param(
+        [Parameter(Mandatory)] [string] $MasterOutput,
+        [Parameter(Mandatory)] [string] $Headphones
+    )
+    $devices = @($MasterOutput, $Headphones) + @('None') * 7
+    $value = -join (0..8 | ForEach-Object {
+        "<ChannelCount$_>2</ChannelCount$_><Channel$_>0</Channel$_><Renderer$_>$([Security.SecurityElement]::Escape($devices[$_]))</Renderer$_>"
+    })
+    @{ AudioBusSettingsXML = $value }
+}
+
 function Remove-VMixWorkFolder {
     # Removes a run's temporary folder once vMix has stopped. vMix may hold
     # its files for a moment after it exits: removed at once, quietly, 13
@@ -118,4 +140,4 @@ function Remove-VMixWorkFolder {
     }
 }
 
-Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, New-VMixOmtPreset, Remove-VMixWorkFolder
+Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, New-VMixOmtPreset, New-VMixAudioOutputSetting, Remove-VMixWorkFolder

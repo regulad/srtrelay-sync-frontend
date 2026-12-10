@@ -14,3 +14,26 @@ function Get-VMixUserFile {
         Where-Object { $_.Name -like 'replay*.xml*' -and $_.Name -notlike '*.interposer-backup' } |
         ForEach-Object FullName
 }
+
+# Sets settings in a vMix user.config, by name, as vMix writes them, adding
+# any it doesn't hold: the file holds only settings vMix has saved, and vMix
+# takes its defaults for the rest (vMix 30.0.0.38 started with 76, and wrote
+# them all, over 200, when its Settings window's OK was pressed, 2026-12-10).
+# start-vmix.ps1 calls it after backing the file up.
+function Set-VMixUserSetting([string] $Path, [hashtable] $Setting) {
+    $config = [xml]::new(); $config.PreserveWhitespace = $true; $config.Load($Path)
+    $section = $config.SelectSingleNode('/configuration/userSettings/vMix.My.MySettings')
+    if (-not $section) { throw "$Path holds no vMix.My.MySettings" }
+    foreach ($name in $Setting.Keys) {
+        $node = $section.SelectSingleNode("setting[@name='$name']")
+        if (-not $node) {
+            $node = $section.AppendChild($config.CreateElement('setting'))
+            $node.SetAttribute('name', $name); $node.SetAttribute('serializeAs', 'String')
+            [void] $node.AppendChild($config.CreateElement('value'))
+        }
+        $node['value'].InnerText = [string] $Setting[$name]
+    }
+    # UTF-8 without a byte order mark, as vMix writes it.
+    $writer = [IO.StreamWriter]::new($Path, $false, [Text.UTF8Encoding]::new($false))
+    try { $config.Save($writer) } finally { $writer.Dispose() }
+}

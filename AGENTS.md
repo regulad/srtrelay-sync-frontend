@@ -154,9 +154,11 @@ interposer's own way in isn't decided.
   tiles back, with the spreads, each tile's lag, and its repeats and skips,
   and `read-sends.ps1` reads `omt-send`'s log of its sends. `start-vmix.ps1`
   and `stop-vmix.ps1` start and stop vMix, and `vmix.psm1` calls its API
-  and writes its presets. `audio-marks.ps1` makes and reads the audio
-  marks, `beamdump.ps1` attaches and detaches the speaker that plays
-  nowhere (below), and `ui/` holds the helpers that work vMix's windows.
+  and writes its presets and the setting that chooses its audio devices.
+  `audio-marks.ps1` makes and reads the audio marks, `beamdump.ps1`
+  attaches and detaches the speaker that plays nowhere and checks what a
+  process plays to (below), and `ui/` holds the helpers that work vMix's
+  windows.
 - **`omt-send`** (`test/measure/omt-send`), in Rust, is the OMT sender:
   libavfilter makes its frames from `send-omt.ps1`'s graph, and it hands
   each frame to every source's thread at the same instant, on its clock,
@@ -202,13 +204,27 @@ interposer's own way in isn't decided.
   read 720p frames as fast as they come, so they're recorded first. Its
   audio is `vMix Audio`, the master mix at 48 kHz in stereo, taken in the
   same DirectShow input as `vMix Video`, so that both are on one clock.
-  `AudioOn` puts each input in the mix. vMix also plays the mix to its
-  "Master Output" and "Headphones" devices (Settings, Audio Outputs), which
-  are Windows' default device until they're set: a run's marks were heard
-  on Parker's (2026-12-09). The help gives no function that sets them.
-  beamdump (`regulad/beamdump`, made for this on 2026-12-09) is the device
-  meant for them, a USB speaker over USB/IP that drops what it's played,
-  `Speakers (beamdump)`, though nothing sets them to it yet.
+  `AudioOn` puts each input in the mix.
+- **Nothing vMix plays is heard:** it also plays the mix to its "Master
+  Output" and "Headphones" devices, Windows' default device unless they're
+  set, and a run's marks were heard on Parker's (2026-12-09). So each
+  measurement plays its Master Output to beamdump (`regulad/beamdump`, made
+  for this on 2026-12-09), a USB speaker over USB/IP that drops what it's
+  played, and its Headphones to none. The help gives no function that sets
+  them. vMix 30.0.0.38 did (2026-12-10):
+  - Its Settings window sets them, on its Audio Outputs page, where each
+    one's list holds `Default Windows Playback Device`, `None` and every
+    playback device. On OK, it asked "Restart vMix to apply changes?", and
+    wrote every setting it had to `user.config`, these as
+    `AudioBusSettingsXML` (`New-VMixAudioOutputSetting` says how).
+  - So `start-vmix.ps1` writes that setting into `user.config` before vMix
+    starts (`-Setting`), and `stop-vmix.ps1`'s restore takes it out.
+  - vMix then played to beamdump alone from its first second, and without
+    the setting, to Windows' default device. Each measurement checks which
+    devices vMix holds an audio session on (`Assert-PlaysOnlyToBeamdump`)
+    before any input's audio is on, and stops beamdump only once vMix has
+    stopped.
+
   Windows moves its default playback devices to the speaker as it appears,
   so `beamdump.ps1` puts them back, as Parker asked of whoever attaches it
   (2026-12-10). It did on the first attach of two in a row; on the second,
