@@ -1,0 +1,15 @@
+[package]
+name = "vcam-source"
+version = "0.0.0"
+description = "The interposer's virtual cameras' media source, which Windows' camera service loads: win-vcam-source under the interposer's class"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "interposer_vcam_source"
+crate-type = ["cdylib"]
+
+[dependencies]
+interposer-vcam.workspace = true
+win-vcam-source.workspace = true

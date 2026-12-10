@@ -102,6 +102,38 @@ function New-VMixOmtPreset {
     Set-Content -LiteralPath $Path -Value (@('<XML>', '  <Version>9</Version>') + $inputs + '</XML>')
 }
 
+function New-VMixCameraPreset {
+    # Writes a preset of a camera input for each of -Camera, a camera's
+    # DirectShow device path (as send-vcam.ps1 returns them), in order, for
+    # start-vmix.ps1 to open: AddInput takes no camera. A camera input is the
+    # element <Input> with Type="5", which names its camera in CapturePath and
+    # its mode in Width, Height and FrameRate (a frame's length in 100 ns
+    # units, as vMix's own FrameRate setting), as vMix 30.0.0.38 saved one its
+    # Add Input window had added (ui/add-camera.ps1, SavePreset, 2026-12-10).
+    # Its Video Format stays Default, the zero GUID: with NV12 or YUY2 chosen,
+    # vMix's snapshot of the camera showed black. A virtual camera has no
+    # audio, so CaptureAudioEnabled is off.
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [Parameter(Mandatory)] [string[]] $Camera,
+        [int] $Width = 1920,
+        [int] $Height = 1080,
+        # Frames a second, as FFmpeg takes a rate.
+        [string] $Rate = '60000/1001'
+    )
+    $numerator, $denominator = [long[]] ($Rate -split '/')
+    if (-not $denominator) { $denominator = 1 }
+    $frame = [Math]::Round(10000000 * $denominator / $numerator)
+    # The clipping attributes are each input's crop, as New-VMixSrtPreset's.
+    $inputs = foreach ($device in $Camera) {
+        "  <Input Type=`"5`" Key=`"$([guid]::NewGuid())`" CapturePath=`"$([Security.SecurityElement]::Escape($device))`"" +
+        " CaptureVMR=`"False`" Width=`"$Width`" Height=`"$Height`" Input=`"0`" CaptureAudioInput=`"0`" FrameRate=`"$frame`"" +
+        ' FrameRateInterlaced="False" CaptureAudioEnabled="False" CaptureInterlaced="False" VideoFormat="00000000-0000-0000-0000-000000000000"' +
+        ' VideoShader_ClippingX1="0" VideoShader_ClippingX2="1" VideoShader_ClippingY1="0" VideoShader_ClippingY2="1" />'
+    }
+    Set-Content -LiteralPath $Path -Value (@('<XML>', '  <Version>9</Version>') + $inputs + '</XML>')
+}
+
 function New-VMixAudioOutputSetting {
     # The setting of vMix's user.config that names the devices it plays its
     # Master Output and Headphones to, for start-vmix.ps1's -Setting. The help
@@ -140,4 +172,4 @@ function Remove-VMixWorkFolder {
     }
 }
 
-Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, New-VMixOmtPreset, New-VMixAudioOutputSetting, Remove-VMixWorkFolder
+Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, New-VMixOmtPreset, New-VMixCameraPreset, New-VMixAudioOutputSetting, Remove-VMixWorkFolder

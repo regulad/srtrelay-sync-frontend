@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-Measures how far apart vMix composites several SRT or OMT inputs' frames and audio.
+Measures how far apart vMix composites several SRT, OMT or camera inputs' frames and audio.
 
 .DESCRIPTION
 The output measurement of AGENTS.md's "Measuring vMix", from start to
-finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
+finish, of -Count inputs of one -Transport: SRT, the baseline, OMT, or
+Camera, the interposer's virtual cameras, which vcam.ps1 installs.
 
 1. It writes a preset of the inputs, in a temporary folder.
 2. It attaches beamdump's speaker, which plays nowhere (beamdump.ps1), and
@@ -15,7 +16,10 @@ finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
    which sends every input the same QR-numbered frames at the same instant,
    each with its own audio marks (audio-marks.ps1): send-srt.ps1 for SRT,
    send-omt.ps1 for OMT. OMT's sender starts first, since the preset names
-   its sources by their addresses.
+   its sources by their addresses. A camera carries no audio: for Camera,
+   send-vcam.ps1 starts first, since the preset names the cameras by their
+   device paths, and vMix plays both outputs to none, without beamdump,
+   which the run checks.
 3. It adds a color input whose layers tile the inputs, a grid over its
    1920x1080 frame, and cuts it to the output. It turns every input's
    audio on (AudioOn), so that the output's audio mixes them all.
@@ -30,10 +34,12 @@ finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
 7. It reads the capture's tiles (read-tiles.ps1) into frames.csv, prints
    the summary, and writes the run's settings to run.json, with what
    beamdump took.
-8. It reads the audio marks in the mix, names each one's input by its place
-   in the cycle, pairs it with the frame of that input's tile that shows
-   its number, and prints how far each input's audio is from its video, and
-   how far apart the inputs' audio is (marks.csv).
+8. Except for Camera, it reads the audio marks in the mix, names each
+   one's input by its place in the cycle, pairs it with the frame of that
+   input's tile that shows its number, and prints how far each input's
+   audio is from its video, and how far apart the inputs' audio is
+   (marks.csv). For OMT and Camera, it prints what the sender put between
+   the inputs (read-sends.ps1).
 
 The other parameters are SRT's alone. -SenderMode says who listens, as
 send-srt.ps1's -Mode does: Caller, the default, has FFmpeg call vMix's
@@ -51,14 +57,18 @@ publishes each stream as `publish/tile<i>`, and vMix's inputs play them as
 
 .EXAMPLE
 ./test/measure/measure-output.ps1 -Transport OMT -OutputFolder E:\measure\omt-1 -Seconds 60
+
+.EXAMPLE
+./test/measure/measure-output.ps1 -Transport Camera -OutputFolder E:\measure\camera-1 -Seconds 60
 #>
 [CmdletBinding()]
 param(
     # Where capture.mkv, frames.csv, marks.csv, run.json and beamdump.log go,
-    # and for OMT, the sender's log, send.log, and libomt's, in omt. Never
-    # vMix's storage folder, which Nextcloud syncs on Parker's machine.
+    # for OMT and Camera, the sender's log, send.log, and its sends,
+    # sends.csv, and for OMT, libomt's, in omt. Never vMix's storage folder,
+    # which Nextcloud syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
-    [ValidateSet('SRT', 'OMT')] [string] $Transport = 'SRT',
+    [ValidateSet('SRT', 'OMT', 'Camera')] [string] $Transport = 'SRT',
     [ValidateRange(1, 9)] [int] $Count = 4,
     [int] $Seconds = 60,
     [int] $WarmupSeconds = 30,
@@ -112,6 +122,10 @@ try {
         $run.Sources = $omt.Addresses
         $run.IncreaseBuffer = [bool]$OmtIncreaseBuffer
         New-VMixOmtPreset -Path $preset -Address $omt.Addresses -IncreaseBuffer:$OmtIncreaseBuffer
+    } elseif ($Transport -eq 'Camera') {
+        $cameras = & (Join-Path $PSScriptRoot 'send-vcam.ps1') -Count $Count -Rate $rate -Log $senderLog -Sends (Join-Path $OutputFolder 'sends.csv')
+        $run.Cameras = $cameras.Names
+        New-VMixCameraPreset -Path $preset -Camera $cameras.Paths -Rate $rate
     } else {
         # vMix's inputs listen when the sender calls them, and call it (or
         # srtrelay) otherwise.
@@ -145,11 +159,20 @@ try {
             Start-Sleep -Seconds 2
         }
     }
-    $beamdump = Start-Beamdump -Log $beamdumpLog
-    $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset `
-        -Setting (New-VMixAudioOutputSetting -MasterOutput $beamdump.Speaker -Headphones None)
-    $vmixStarted = $true
-    Assert-PlaysOnlyToBeamdump $vmix.Id $beamdump.Speaker
+    if ($Transport -eq 'Camera') {
+        $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset -Setting (New-VMixAudioOutputSetting -MasterOutput None -Headphones None)
+        $vmixStarted = $true
+        # With both outputs at None, vMix plays to no device at all.
+        Start-Sleep -Seconds 3
+        $playing = @(Get-PlaybackSession $vmix.Id | Where-Object State -ne 'Expired' | ForEach-Object Device | Sort-Object -Unique)
+        if ($playing) { throw "vMix plays to $($playing -join ', '), though both its outputs are None" }
+    } else {
+        $beamdump = Start-Beamdump -Log $beamdumpLog
+        $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset `
+            -Setting (New-VMixAudioOutputSetting -MasterOutput $beamdump.Speaker -Headphones None)
+        $vmixStarted = $true
+        Assert-PlaysOnlyToBeamdump $vmix.Id $beamdump.Speaker
+    }
     if ($Transport -eq 'SRT' -and $SenderMode -eq 'Caller' -and -not $SrtRelay) { $senderJob = Start-Job -ScriptBlock $send -ArgumentList $senderArguments }
     $state = Get-VMixState
     $run.VMix = "$($state.vmix.version) $($state.vmix.edition)"
@@ -163,7 +186,7 @@ try {
         Invoke-VMixFunction "SetLayer${n}Rectangle" @{ Input = $tiler; Value = "$x,$y,$tileWidth,$tileHeight" }
     }
     Invoke-VMixFunction CutDirect @{ Input = $tiler }
-    foreach ($n in 1..$Count) { Invoke-VMixFunction AudioOn @{ Input = $n } }
+    if ($Transport -ne 'Camera') { foreach ($n in 1..$Count) { Invoke-VMixFunction AudioOn @{ Input = $n } } }
 
     # Every tile shows a frame number before the capture starts.
     $deadline = (Get-Date).AddSeconds($WarmupSeconds)
@@ -205,6 +228,7 @@ try {
 } finally {
     if ($senderJob) { Stop-Job $senderJob -ErrorAction SilentlyContinue; Remove-Job $senderJob -Force -ErrorAction SilentlyContinue }
     if ($Transport -eq 'OMT') { & (Join-Path $PSScriptRoot 'send-omt.ps1') -Stop }
+    elseif ($Transport -eq 'Camera') { & (Join-Path $PSScriptRoot 'send-vcam.ps1') -Stop }
     else { & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort }
     if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') }
     if ($beamdump) {
@@ -217,12 +241,15 @@ try {
 
 $frames = & (Join-Path $PSScriptRoot 'read-tiles.ps1') -Path $capture -Columns $columns -Rows $rows -Summary
 $frames | Export-Csv -LiteralPath (Join-Path $OutputFolder 'frames.csv') -NoTypeInformation
-$marks = @(Measure-MarkSync -Frames $frames -Marks @(Read-Mark $capture) -Count $Count -Rate $rate)
-Write-MarkSummary -Rows $marks -Count $Count -Title "vMix's output audio"
-$marks | Export-Csv -LiteralPath (Join-Path $OutputFolder 'marks.csv') -NoTypeInformation
-if ($Transport -eq 'OMT') {
-    # What the sender put between the sources while the capture ran.
-    $from = ([datetime] $run.CaptureStarted - $omt.Started).TotalSeconds
+if ($Transport -ne 'Camera') {
+    $marks = @(Measure-MarkSync -Frames $frames -Marks @(Read-Mark $capture) -Count $Count -Rate $rate)
+    Write-MarkSummary -Rows $marks -Count $Count -Title "vMix's output audio"
+    $marks | Export-Csv -LiteralPath (Join-Path $OutputFolder 'marks.csv') -NoTypeInformation
+}
+if ($Transport -ne 'SRT') {
+    # What the sender put between the inputs while the capture ran.
+    $sender = if ($Transport -eq 'OMT') { $omt } else { $cameras }
+    $from = ([datetime] $run.CaptureStarted - $sender.Started).TotalSeconds
     & (Join-Path $PSScriptRoot 'read-sends.ps1') -Path (Join-Path $OutputFolder 'sends.csv') -Rate $rate -From $from -To ($from + $Seconds)
 }
 $run | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputFolder 'run.json')

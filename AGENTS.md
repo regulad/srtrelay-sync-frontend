@@ -44,7 +44,9 @@ project.
     pins it and says why).
   - If the interposer uses a virtual camera, Koala's (`koala-vcam` and
     `koala-vcam-source`) moves to a common repository that both use, rather
-    than being copied. Only then.
+    than being copied. Only then. It did (2026-12-10): `regulad/win-vcam-rs`
+    (the name is Parker's), whose crates, `win-vcam` and `win-vcam-source`,
+    the interposer and Koala take at a commit (`Cargo.toml`).
   - Window capture isn't a way in (2026-12-10): it would need the
     interposer's windows on the operator's own desktop, and "simply
     unacceptable to have an internal window visible at all."
@@ -121,7 +123,7 @@ decode every stream for it, and it isn't a GPU path. Parker left the next
 step to the agent (2026-12-09), and OMT was measured next, as a test of
 whether a path that carries audio beside each frame does better: the
 interposer's own way in isn't decided. Window capture was then dropped
-(2026-12-10, above), so a virtual camera is next.
+(2026-12-10, above), so a virtual camera was measured next, video alone.
 
 - **The method:** one process hands every input the same frame at the same
   instant, each frame carrying its number as a QR code. vMix shows the
@@ -154,29 +156,50 @@ interposer's own way in isn't decided. Window capture was then dropped
   otherwise counts each stream from its own start, and in MPEG-TS, AAC's
   priming starts the audio 1024 samples (21.3 ms) before the video.
 - **The scripts,** in `test/measure/`, each with its use in its help:
-  `measure-output.ps1` measures vMix's output from start to finish, and
-  `measure-replay.ps1` Replay, each over SRT (the baseline) or OMT
-  (`-Transport`). `send-srt.ps1` sends the numbered frames to several SRT
-  inputs, encoded once, from one FFmpeg, and `send-omt.ps1` to several OMT
-  sources, from `omt-send` (below). `read-tiles.ps1` reads a recording's
-  tiles back, with the spreads, each tile's lag, and its repeats and skips,
-  and `read-sends.ps1` reads `omt-send`'s log of its sends. `start-vmix.ps1`
-  and `stop-vmix.ps1` start and stop vMix, and `vmix.psm1` calls its API
-  and writes its presets and the setting that chooses its audio devices.
-  `audio-marks.ps1` makes and reads the audio marks, `beamdump.ps1`
-  attaches and detaches the speaker that plays nowhere and checks what a
-  process plays to (below), and `ui/` holds the helpers that work vMix's
-  windows.
-- **`omt-send`** (`test/measure/omt-send`), in Rust, is the OMT sender:
-  libavfilter makes its frames from `send-omt.ps1`'s graph, and it hands
-  each frame to every source's thread at the same instant, on its clock,
-  with that instant as the frame's OMT timestamp. It links libomt (Open
-  Media Transport's C library, MIT, from `openmediatransport/libomtnet`'s
-  binary release) and FFmpeg's shared libraries through `ffmpeg-next`.
-  `tools/libomt.ps1` and `tools/ffmpeg.ps1` fetch both into `third_party/`,
-  each a pinned release checked by its SHA-256, and `.cargo/config.toml`
-  points the build at them. The repository's root holds the Cargo
-  workspace, whose only member it is.
+  `measure-output.ps1` measures vMix's output from start to finish, over
+  SRT (the baseline), OMT or virtual cameras, and `measure-replay.ps1`
+  Replay, over SRT or OMT (`-Transport`). `send-srt.ps1` sends the numbered
+  frames to several SRT inputs, encoded once, from one FFmpeg,
+  `send-omt.ps1` to several OMT sources, from `omt-send`, and
+  `send-vcam.ps1` to several virtual cameras, from `vcam-send` (below).
+  `vcam.ps1` installs the cameras' media source. `read-tiles.ps1` reads a
+  recording's tiles back, with the spreads, each tile's lag, and its repeats
+  and skips, and `read-sends.ps1` reads a sender's log of its sends.
+  `start-vmix.ps1` and `stop-vmix.ps1` start and stop vMix, and
+  `vmix.psm1` calls its API and writes its presets and the setting that
+  chooses its audio devices. `audio-marks.ps1` makes and reads the audio
+  marks, `beamdump.ps1` attaches and detaches the speaker that plays
+  nowhere and checks what a process plays to (below), and `ui/` holds the
+  helpers that work vMix's windows.
+- **The senders are Rust,** in the Cargo workspace at the repository's
+  root, whose `rustfmt.toml` sets rustfmt's 120 columns, as Koala's and
+  win-vcam-rs's. `paced-graph` (`test/measure/paced-graph`) is what they
+  share: libavfilter makes their frames from their script's graph, through
+  `ffmpeg-next`, and it hands each frame to every input's thread at the same
+  instant, on the sender's clock, and logs each send.
+  - **`omt-send`** (`test/measure/omt-send`) is the OMT sender, with that
+    instant as the frame's OMT timestamp. It links libomt (Open Media
+    Transport's C library, MIT, from `openmediatransport/libomtnet`'s
+    binary release).
+  - **`vcam-send`** (`test/measure/vcam-send`) makes virtual cameras of the
+    interposer's media source, on win-vcam, and writes each frame, in NV12,
+    to every camera's shared memory, which the source makes once vMix
+    starts the camera. DirectShow lists a camera as
+    `<name> (Windows Virtual Camera)`.
+  - **The media source** is `interposer_vcam_source.dll`, from
+    `vcam-source` (`test/measure/vcam-source`): win-vcam-source under the
+    interposer's own class, which `interposer-vcam` (`test/measure/vcam`)
+    names, a crate of its own so that the DLL links neither FFmpeg nor
+    libomt. Windows' camera service loads it as LocalService, so
+    `vcam.ps1` installs it elevated, behind one UAC prompt: run it again
+    after changing it or the win-vcam-rs commit, and with `-Uninstall` to
+    remove it. Camera trials run with WSL as it is (Parker, 2026-12-10):
+    if Koala's bugcheck 0x133 (win-vcam-rs's AGENTS.md) comes again, it's
+    noted.
+
+  `tools/libomt.ps1` and `tools/ffmpeg.ps1` fetch libomt and FFmpeg into
+  `third_party/`, each a pinned release checked by its SHA-256, and
+  `.cargo/config.toml` points the build at them.
 - **vMix runs out of sight,** as the `hidden-desktop` skill describes, on
   the desktop `interposer-measure`: `hidden-desktop.ps1` holds the desktop
   code that the scripts dot-source. The files vMix rewrites in Parker's
@@ -197,11 +220,20 @@ interposer's own way in isn't decided. Window capture was then dropped
   input, which is `Type="4100"`, naming its source in `OMTAddress`
   (`HOSTNAME (name)`, as libomt's `omt_send_getaddress` gives it), as vMix
   saved inputs its Add Input window had added (`SavePreset`, 2026-12-09).
-  That window lists every OMT source it finds on the network. An input shows black
-  unless the preset sets its crop, `VideoShader_ClippingX2` and
-  `VideoShader_ClippingY2`, to 1: one that's missing is 0. vMix's state
-  names the preset before it lists every input of it, so `start-vmix.ps1`
-  waits for both. It's the Trial edition, which has Pro's features.
+  That window lists every OMT source it finds on the network. Nor can it
+  add a camera, which is `Type="5"` (vMix's state says `Capture`), naming
+  its camera in `CapturePath`, the DirectShow moniker's name, which
+  FFmpeg's DirectShow device list gives as its "Alternative name" and was
+  the same for a camera's name in every run, and its mode in `Width`,
+  `Height` and `FrameRate`, as vMix saved one `ui/add-camera.ps1` had added
+  (2026-12-10). With its Video Format NV12 or YUY2, in a run each, vMix's
+  snapshot of the camera was black, and with Default, in one run of two:
+  presets keep Default, and the warm-up waits for every tile's number. An
+  input shows black unless the preset sets its crop,
+  `VideoShader_ClippingX2` and `VideoShader_ClippingY2`, to 1: one that's
+  missing is 0. vMix's state names the preset before it lists every input
+  of it, so `start-vmix.ps1` waits for both. It's the Trial edition, which
+  has Pro's features.
 - **The tiles** are layers of a color input that `AddInput` adds
   (`Colour|#FFFFFF`): `SetLayer` puts an input on a layer, and
   `SetLayer<N>Rectangle` places it, in pixels of the 1920x1080 output.
@@ -232,6 +264,8 @@ interposer's own way in isn't decided. Window capture was then dropped
     devices vMix holds an audio session on (`Assert-PlaysOnlyToBeamdump`)
     before any input's audio is on, and stops beamdump only once vMix has
     stopped.
+  - A camera run has no audio to play, so it plays both outputs to `None`,
+    without beamdump, and checks that vMix holds no audio session at all.
 
   Windows moves its default playback devices to the speaker as it appears,
   so `beamdump.ps1` puts them back, as Parker asked of whoever attaches it
@@ -284,9 +318,9 @@ interposer's own way in isn't decided. Window capture was then dropped
 
 ## What the measurements found
 
-All on Parker's machine on 2026-12-09, with vMix 30.0.0.38 at 1920x1080 and
-59.94, four SRT inputs, 200 ms of SRT latency, the hardware decoder off
-unless said otherwise, and 60 s a run.
+All on Parker's machine on 2026-12-09 unless dated, with vMix 30.0.0.38 at
+1920x1080 and 59.94, four SRT inputs, 200 ms of SRT latency, the hardware
+decoder off unless said otherwise, and 60 s a run.
 
 - **With the sender calling, SRT keeps the inputs within a frame of each
   other.** Each input trailed the newest by 0 or 1 frame, mostly the same
@@ -379,6 +413,20 @@ unless said otherwise, and 60 s a run.
   `omt-send`'s sends ran up to 176 ms late, so those aren't vMix's alone,
   and by 21.3 to 70.0 ms at other times. One camera's file
   lost 23 of its 60 marks (not looked into).
+- **Virtual cameras kept the inputs' frames within a frame of each other,
+  as SRT does, and vMix's output dropped none.** In four 60 s runs of
+  `measure-output.ps1 -Transport Camera` (2026-12-10), video alone,
+  `vcam-send`'s writes of each frame to the four cameras ended at most 1.1
+  to 9.8 ms apart, so the spread is vMix's. The inputs were together in
+  98.5, 75.7, 99.6 and 99.7% of output frames, and a frame apart in the
+  rest, but for 2 frames 3 apart. In the run of 75.7%, two cameras trailed
+  the others by a frame for 13 s from 37 s in, then caught up. Each tile
+  repeated a frame 3 to 20 times a run, and skipped about as many: all four
+  at once 3 to 10 times a run, and otherwise one or a few at a time. The
+  capture lost none of 3597 frames in any run, where SRT's runs lost 0 to
+  35 and OMT's 1 to 298. A camera carries no audio, so its audio would
+  need a path of its own (Measuring vMix, above). No bugcheck came during
+  the camera runs.
 - **Replay's playback of several cameras together isn't measured:** Parker
   dropped it (2026-12-09), when Replay's recordings had been in step. What
   was tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at

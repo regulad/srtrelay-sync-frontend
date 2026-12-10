@@ -1,0 +1,14 @@
+[package]
+name = "vcam-send"
+version = "0.0.0"
+description = "Sends numbered frames to several virtual cameras at once, for measuring vMix"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+interposer-vcam.workspace = true
+paced-graph.workspace = true
+win-vcam.workspace = true
+windows = { workspace = true, features = ["Win32_System_SystemInformation"] }

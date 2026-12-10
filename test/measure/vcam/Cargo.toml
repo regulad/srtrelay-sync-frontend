@@ -1,0 +1,11 @@
+[package]
+name = "interposer-vcam"
+version = "0.0.0"
+description = "The interposer's virtual cameras' identity, which vcam-send and its media source share, on win-vcam"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+win-vcam.workspace = true
+windows-core.workspace = true

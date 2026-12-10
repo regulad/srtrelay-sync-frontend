@@ -1,18 +1,19 @@
 <#
 .SYNOPSIS
-Reads omt-send's log of sends: how late it sent each OMT source's frames, and how far apart.
+Reads a sender's log of sends: how late it sent each input's frames, and how far apart.
 
 .DESCRIPTION
-For the file send-omt.ps1's -Sends names (omt-send's --sends): what the
-sender itself put between its sources, before vMix. Of the video frames due
-from -From to -To seconds on omt-send's clock, it prints how late each
-source's sends ended, after the frame was due, and how far apart the
-sources' sends of the same frame ended, in milliseconds: the median, the
-99th percentile and the most, and how many frames' sends ended more than a
-frame apart.
+For the file send-omt.ps1's or send-vcam.ps1's -Sends names (omt-send's or
+vcam-send's --sends): what the sender itself put between its sources, OMT
+sources or cameras, before vMix. A camera's send is its write to the
+camera's shared memory. Of the video frames due from -From to -To seconds
+on the sender's clock, it prints how late each source's sends ended, after
+the frame was due, and how far apart the sources' sends of the same frame
+ended, in milliseconds: the median, the 99th percentile and the most, and
+how many frames' sends ended more than a frame apart.
 
 With -PassThru, it returns a row per frame: its Number, counted from 0 at
-omt-send's start, when it was due (Due, in seconds), how far apart its
+the sender's start, when it was due (Due, in seconds), how far apart its
 sends ended (SpreadMs), and how late each source's ended (Late0, Late1,
 ... in milliseconds).
 

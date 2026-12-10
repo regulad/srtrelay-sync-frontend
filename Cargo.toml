@@ -1,8 +1,31 @@
 [workspace]
 resolver = "3"
-members = ["test/measure/omt-send"]
+members = [
+    "test/measure/omt-send",
+    "test/measure/paced-graph",
+    "test/measure/vcam",
+    "test/measure/vcam-send",
+    "test/measure/vcam-source",
+]
 
 [workspace.package]
 edition = "2024"
 license = "AGPL-3.0-or-later"
 publish = false
+
+[workspace.dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+# FFmpeg's libavfilter runs the measurements' filtergraphs (tools/ffmpeg.ps1
+# fetches the build it links). ffmpeg-next 9.1.0 doesn't build without
+# format, which brings codec.
+ffmpeg-next = { version = "9.1.0", default-features = false, features = ["format", "filter"] }
+paced-graph = { path = "test/measure/paced-graph" }
+interposer-vcam = { path = "test/measure/vcam" }
+# Windows 11's virtual cameras: Koala's, moved to a repository of their own
+# for the interposer to use too (Parker, 2026-12-10), at a commit of its
+# master: it isn't on crates.io yet.
+win-vcam = { git = "https://github.com/regulad/win-vcam-rs", rev = "ac2428f18797a8adb2c1c1c88baf3d0236ea5cff" }
+win-vcam-source = { git = "https://github.com/regulad/win-vcam-rs", rev = "ac2428f18797a8adb2c1c1c88baf3d0236ea5cff" }
+# win-vcam's own, so that the two unify.
+windows = "0.62.2"
+windows-core = "0.62.2"

@@ -7,11 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-clap = { version = "4.6.10", features = ["derive"] }
-# FFmpeg's libavfilter runs the measurements' filtergraphs (tools/ffmpeg.ps1
-# fetches the build it links). ffmpeg-next 9.1.0 doesn't build without
-# format, which brings codec.
-ffmpeg-next = { version = "9.1.0", default-features = false, features = ["format", "filter"] }
+clap.workspace = true
+paced-graph.workspace = true
 
 [build-dependencies]
 # Rust declarations for libomt.h, as tools/libomt.ps1 fetches it. Not the
