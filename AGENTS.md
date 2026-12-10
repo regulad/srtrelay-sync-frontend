@@ -22,7 +22,7 @@ project.
   receivers that pulled its streams didn't start them at the same moment, and
   each stream came over a UDP socket of its own, so the jitter between them
   undid the alignment. So alignment moves to the machine that composites.
-- **Parker's decisions** (all 2026-12-09):
+- **Parker's decisions** (2026-12-09, unless dated):
   - The compositing machine lines the streams up itself, a target latency
     behind real time (120 frames, for example), by their stamps and the
     frame grid (below).
@@ -45,10 +45,13 @@ project.
   - If the interposer uses a virtual camera, Koala's (`koala-vcam` and
     `koala-vcam-source`) moves to a common repository that both use, rather
     than being copied. Only then.
+  - Window capture isn't a way in (2026-12-10): it would need the
+    interposer's windows on the operator's own desktop, and "simply
+    unacceptable to have an internal window visible at all."
 - **Platform:** Windows 11 on x64, at the x86-64-v3 level, as ChronoTV's
   target. vMix runs on Windows only.
 - **Not decided:** the repository's name, and where audio goes for an input
-  that carries none, such as a captured window.
+  that carries none, such as a camera.
 
 ## What the streams carry
 
@@ -85,12 +88,16 @@ By vMix's help (version 29's, the newest online, read 2026-12-09). None of
 them is a shared texture: the help names no Spout, which users on its forum
 asked for in 2018 and 2024, and no SDK.
 
-- **A window,** through `Local Desktop Capture`, whose default method is
-  Windows Graphics Capture: the only way in that stays on the GPU. It carries
-  no audio, and each frame passes through Windows' compositor (DWM), at the
-  display's refresh rate. vMix 30.0.0.38 ships `vMixDesktopCapture.exe` and
-  `vMixDesktopCaptureOMT.exe` beside `vMix64.exe` (file names only), so its
-  capture may run in a process of its own.
+- **A window, dropped** (Parker's decisions, above). `Local Desktop Capture`
+  takes one by Windows Graphics Capture (its default), DWM or GDI. The first
+  two are the only way in that stays on the GPU, and work from what Windows'
+  compositor (DWM) composes, which is only the desktop on screen: a window
+  on a desktop that nothing shows has no frame in DWM. FFmpeg 9.1's
+  `gfxcapture` (Windows Graphics Capture) found `ffplay`'s window on one
+  but failed to set up (`Failed to get valid window rect`), and captured
+  the visible monitor at once (2026-12-10). So the interposer's windows
+  would have to be on the operator's desktop, if behind vMix or on another
+  display, as vMix's help says its capture allows.
 - **A camera,** "supported Video Capture Devices," which a virtual camera
   would be. Windows 11's (`MFCreateVirtualCamera`) needs no driver. Frames
   are in system memory. Koala's virtual camera (`docs/virtual-camera.md` in
@@ -113,7 +120,8 @@ video. OMT carries both, but in a codec of its own, so the interposer would
 decode every stream for it, and it isn't a GPU path. Parker left the next
 step to the agent (2026-12-09), and OMT was measured next, as a test of
 whether a path that carries audio beside each frame does better: the
-interposer's own way in isn't decided.
+interposer's own way in isn't decided. Window capture was then dropped
+(2026-12-10, above), so a virtual camera is next.
 
 - **The method:** one process hands every input the same frame at the same
   instant, each frame carrying its number as a QR code. vMix shows the
