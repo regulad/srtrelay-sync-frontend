@@ -155,7 +155,8 @@ interposer's own way in isn't decided.
   and `read-sends.ps1` reads `omt-send`'s log of its sends. `start-vmix.ps1`
   and `stop-vmix.ps1` start and stop vMix, and `vmix.psm1` calls its API
   and writes its presets. `audio-marks.ps1` makes and reads the audio
-  marks, and `ui/` holds the helpers that work vMix's windows.
+  marks, `beamdump.ps1` attaches and detaches the speaker that plays
+  nowhere (below), and `ui/` holds the helpers that work vMix's windows.
 - **`omt-send`** (`test/measure/omt-send`), in Rust, is the OMT sender:
   libavfilter makes its frames from `send-omt.ps1`'s graph, and it hands
   each frame to every source's thread at the same instant, on its clock,
@@ -205,6 +206,14 @@ interposer's own way in isn't decided.
   "Master Output" and "Headphones" devices (Settings, Audio Outputs), which
   are Windows' default device until they're set: a run's marks were heard
   on Parker's (2026-12-09). The help gives no function that sets them.
+  beamdump (`regulad/beamdump`, made for this on 2026-12-09) is the device
+  meant for them, a USB speaker over USB/IP that drops what it's played,
+  `Speakers (beamdump)`, though nothing sets them to it yet.
+  Windows moves its default playback devices to the speaker as it appears,
+  so `beamdump.ps1` puts them back, as Parker asked of whoever attaches it
+  (2026-12-10). It did on the first attach of two in a row; on the second,
+  Windows left them alone. When beamdump was killed without detaching,
+  usbip-win2 dropped the speaker within 2 s.
 - **vMix's own recorder can't be set up through its API:** no function sets
   its format, folder, or file name (vMix staff, on its forum, 2022), and a
   preset's `RecordingSettings` hold only the size and the frame rate. Never
