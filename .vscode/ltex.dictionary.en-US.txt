@@ -1,7 +1,10 @@
 ChronoTV
 DirectShow
 filtergraphs
+libavfilter
+libomt
 NDI
+OMT
 SMPTE
 srtrelay
 StudioCoast

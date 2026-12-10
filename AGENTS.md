@@ -110,8 +110,10 @@ takes nothing to build, then window capture, then a virtual camera. Then he
 asked that audio count too (2026-12-09). A window or a camera carries none,
 so either would need an audio path of its own, kept in step apart from the
 video. OMT carries both, but in a codec of its own, so the interposer would
-decode every stream for it, and it isn't a GPU path. Which way in comes
-after SRT isn't decided: OMT was proposed (2026-12-09).
+decode every stream for it, and it isn't a GPU path. Parker left the next
+step to the agent (2026-12-09), and OMT was measured next, as a test of
+whether a path that carries audio beside each frame does better: the
+interposer's own way in isn't decided.
 
 - **The method:** one process hands every input the same frame at the same
   instant, each frame carrying its number as a QR code. vMix shows the
@@ -126,28 +128,44 @@ after SRT isn't decided: OMT was proposed (2026-12-09).
   Checked 2026-12-09: four 960x540 tiles of a 400-pixel code at 60 fps,
   through x264 at CRF 23, decoded in every frame, and a tile delayed by two
   frames read two behind.
-- **The audio marks:** each input's audio is its own, silent but for a 20 ms
-  tone at 1 kHz that starts exactly with one of its frames in every 60, each
-  input's 60 / count frames after the one before it. So in a mix of every
-  input, a mark's place in the cycle names its input. `audio-marks.ps1`
-  makes them (`aevalsrc`), finds where each starts, to the sample
-  (`silencedetect`), and pairs it with the frame of its input that shows
-  the same number: how far each input's audio is from its video, and from
-  the other inputs' audio. Checked 2026-12-09: through x264 and AAC,
-  FFmpeg's SRT and its decoder, four inputs' marks were within 0.1 ms of
-  each other and of their video.
+- **The audio marks:** each input's audio is its own, silent but for a tone
+  at 1 kHz that starts exactly with one of its frames in every 60, each
+  input's 60 / count frames after the one before it. The tone of input `i`
+  lasts `20 + 5i` ms, so in a mix of every input, a mark's length names its
+  input.
+  `audio-marks.ps1` makes them (`aevalsrc`), finds where each starts and
+  ends, to the sample (`silencedetect`), and pairs it with the frame of its
+  input that shows the same number: how far each input's audio is from its
+  video, and from the other inputs' audio, and each time it moved (a step).
+  Checked 2026-12-09: through x264 and AAC, FFmpeg's SRT and its decoder,
+  four inputs' marks were within 0.1 ms of each other and of their video,
+  and through vMix's mix too, a 20 ms tone measured 20.0 or 20.1 ms. A
+  mark's place in the cycle named its input until vMix moved OMT inputs'
+  audio by more than half the 15 frames between them.
 - **Both readers take a file's own timestamps** (`-copyts`). FFmpeg
   otherwise counts each stream from its own start, and in MPEG-TS, AAC's
   priming starts the audio 1024 samples (21.3 ms) before the video.
 - **The scripts,** in `test/measure/`, each with its use in its help:
-  `measure-srt.ps1` runs the SRT baseline from start to finish, and
-  `measure-replay.ps1` the Replay measurement. `send-srt.ps1` sends the
-  numbered frames to several SRT inputs, encoded once, from one FFmpeg, and
-  `read-tiles.ps1` reads a recording's tiles back, with the spreads, each
-  tile's lag, and its repeats and skips. `start-vmix.ps1` and
-  `stop-vmix.ps1` start and stop vMix, and `vmix.psm1` calls its API and
-  writes its presets. `audio-marks.ps1` makes and reads the audio marks,
-  and `ui/` holds the helpers that work vMix's windows.
+  `measure-output.ps1` measures vMix's output from start to finish, and
+  `measure-replay.ps1` Replay, each over SRT (the baseline) or OMT
+  (`-Transport`). `send-srt.ps1` sends the numbered frames to several SRT
+  inputs, encoded once, from one FFmpeg, and `send-omt.ps1` to several OMT
+  sources, from `omt-send` (below). `read-tiles.ps1` reads a recording's
+  tiles back, with the spreads, each tile's lag, and its repeats and skips,
+  and `read-sends.ps1` reads `omt-send`'s log of its sends. `start-vmix.ps1`
+  and `stop-vmix.ps1` start and stop vMix, and `vmix.psm1` calls its API
+  and writes its presets. `audio-marks.ps1` makes and reads the audio
+  marks, and `ui/` holds the helpers that work vMix's windows.
+- **`omt-send`** (`test/measure/omt-send`), in Rust, is the OMT sender:
+  libavfilter makes its frames from `send-omt.ps1`'s graph, and it hands
+  each frame to every source's thread at the same instant, on its clock,
+  with that instant as the frame's OMT timestamp. It links libomt (Open
+  Media Transport's C library, MIT, from `openmediatransport/libomtnet`'s
+  binary release) and FFmpeg's shared libraries through `ffmpeg-next`.
+  `tools/libomt.ps1` and `tools/ffmpeg.ps1` fetch both into `third_party/`,
+  each a pinned release checked by its SHA-256, and `.cargo/config.toml`
+  points the build at them. The repository's root holds the Cargo
+  workspace, whose only member it is.
 - **vMix runs out of sight,** as the `hidden-desktop` skill describes, on
   the desktop `interposer-measure`: `hidden-desktop.ps1` holds the desktop
   code that the scripts dot-source. The files vMix rewrites in Parker's
@@ -164,7 +182,11 @@ after SRT isn't decided: OMT was proposed (2026-12-09).
   preset `start-vmix.ps1` opens. In a preset, an SRT input is the element
   `<Input>` with `Type="10000"`, whose `StreamType` is 200 for a caller,
   201 for a listener (which binds every address, whatever host it names)
-  and 202 for rendezvous (measured in vMix 30.0.0.38). An input shows black
+  and 202 for rendezvous (measured in vMix 30.0.0.38). Nor can it add an OMT
+  input, which is `Type="4100"`, naming its source in `OMTAddress`
+  (`HOSTNAME (name)`, as libomt's `omt_send_getaddress` gives it), as vMix
+  saved inputs its Add Input window had added (`SavePreset`, 2026-12-09).
+  That window lists every OMT source it finds on the network. An input shows black
   unless the preset sets its crop, `VideoShader_ClippingX2` and
   `VideoShader_ClippingY2`, to 1: one that's missing is 0. vMix's state
   names the preset before it lists every input of it, so `start-vmix.ps1`
@@ -175,11 +197,14 @@ after SRT isn't decided: OMT was proposed (2026-12-09).
 - **vMix's output is read from its External output,** whose DirectShow
   device, `vMix Video`, offers only 1280x720 at 59.94. A capture of it that
   falls behind holds up vMix's renderer, and so changes what it measures:
-  `measure-srt.ps1` says how, and how its capture avoids it. `quirc` can't
+  `measure-output.ps1` says how, and how its capture avoids it. `quirc` can't
   read 720p frames as fast as they come, so they're recorded first. Its
   audio is `vMix Audio`, the master mix at 48 kHz in stereo, taken in the
   same DirectShow input as `vMix Video`, so that both are on one clock.
-  `AudioOn` puts each input in the mix.
+  `AudioOn` puts each input in the mix. vMix also plays the mix to its
+  "Master Output" and "Headphones" devices (Settings, Audio Outputs), which
+  are Windows' default device until they're set: a run's marks were heard
+  on Parker's (2026-12-09). The help gives no function that sets them.
 - **vMix's own recorder can't be set up through its API:** no function sets
   its format, folder, or file name (vMix staff, on its forum, 2022), and a
   preset's `RecordingSettings` hold only the size and the frame rate. Never
@@ -258,12 +283,13 @@ unless said otherwise, and 60 s a run.
   throughout one, and one camera by 7 frames throughout the other. Two 26 s
   runs with earlier versions of the scripts stayed within a frame. So
   Replay's recording mostly keeps the SRT baseline's spread, but not always.
-- **vMix's output kept the SRT inputs' audio together in two runs of four.**
-  In four 60 s runs of `measure-srt.ps1`, the four inputs' audio stayed
-  within 1.4 ms of each other throughout two. In each of the other two, one
-  or two inputs' audio was 20.0 ms after the others': one input's from 14 s
-  in, in one run; one input's from the start and another's from 11 s in,
-  in the other. Each stayed there to the end, while its video didn't move.
+- **vMix's output kept the SRT inputs' audio together in two runs of five.**
+  In five 60 s runs of `measure-output.ps1`, the four inputs' audio stayed
+  within 1.4 ms of each other throughout two. In each of the other three,
+  one or two inputs' audio was 17.3 or 20.0 ms after the others': one
+  input's from 14 s in, in one run; one input's from the start and
+  another's from 11 s in, in another; one input's throughout, in the last.
+  Each stayed there to the end, while its video didn't move.
   How far an input's audio followed its video in the output, 18 to 82 ms,
   moved with the output's own skips, and includes the paths of vMix's two
   DirectShow devices, which the capture can't tell apart.
@@ -279,12 +305,47 @@ unless said otherwise, and 60 s a run.
   file started both streams at 0.1 s. 128.0 ms is six of AAC's frames of
   1024 samples (21.3 ms), and 21.4 ms about one.
 - **So vMix doesn't hold SRT inputs' audio together as it holds their
-  video:** in five runs of eight, in its output and in Replay alike, one or
-  two inputs' audio stood 20 to 128 ms from the others', more than a frame,
-  and stayed there. It isn't the sender's pacing: in the last two runs of
-  each, one `lavfi` input made the video and every audio track, paced by
-  one `-re`, and three of those four did it. The other ways in have that to
-  beat for audio, as a frame for video.
+  video:** in six runs of nine, in its output and in Replay alike, one or
+  two inputs' audio stood 17 to 128 ms from the others', about a frame or
+  more, and stayed there. It isn't the sender's pacing: in the last three
+  runs of the output and the last two of Replay, one `lavfi` input made the
+  video and every audio track, paced by one `-re`, and four of those five
+  did it. The other ways in have that to beat for audio, as a frame for
+  video.
+- **OMT kept the inputs' frames within a frame of each other with vMix's
+  "Increase Buffer Size" on, and not without it.** In four 60 s runs of
+  `measure-output.ps1 -Transport OMT`, `omt-send`'s sends of each frame
+  ended at most 14.9 ms apart (logged in three), so the spread is vMix's.
+  With the buffer on (two runs), the inputs were together in 79.0 and
+  97.2% of output frames and a frame apart in the rest, and the capture
+  lost 1 and 29 of 3596 frames, as SRT's runs lost 0 to 35. With it off
+  (two runs), they were together in 88.6 and 91.9%, a frame apart in 9.4
+  and 7.8%, and 2 to 5 frames apart in the rest, and the capture lost 177
+  and 298 frames: vMix's output dropped them, every tile at once.
+- **vMix moves each OMT input's audio on its own, so OMT doesn't keep
+  audio together better than SRT.** With the buffer on, an input's audio
+  stepped 0 to 4 times a run, each time by 20.0 ms, and the inputs' audio
+  was 4.0 and 42.7 ms apart at the median, and at most 20.0 and 42.7 ms.
+  With it off, each input's stepped 3 to 7 times a run, by 20 to 333 ms,
+  and the inputs' audio was 18.7 and 38.7 ms apart at the median, and at
+  most 70.7 and 153.4 ms. In one of those runs, vMix's mix played two
+  inputs' marks twice, 169 and 333 ms apart, as it moved them. An input's
+  audio followed its video by 38 to 115 ms with the buffer on, and by 47
+  to 405 ms with it off. In a 20 s trial with it off, the four inputs'
+  audio was within 4.0 ms for the first 4.2 s, then moved.
+- **Replay's recordings of OMT inputs hold video that FFmpeg doesn't
+  decode.** Replay wrote the same files as for SRT, MPEG-PS with `pcm_dvd`
+  audio, at its 100 Mbps, but their video decoded green as MPEG-2, and
+  FFmpeg's own decoder for vMix's codec (`vmix`) rejected it. Reading it
+  further would mean working out vMix's format, so Replay's video over OMT
+  isn't measured: `measure-replay.ps1` then measures the cameras' audio
+  against each other alone (`Measure-MarkClock`). Their audio reads: in a
+  5 s run, every camera's marks were within 1 ms of where they belong; in
+  a 60 s run, the cameras' audio was 10.0 to 11.3 ms apart, but three
+  cameras' stepped by up to 341 ms between 37.9 and 40.4 s, while
+  `omt-send`'s sends ran up to 176 ms late, so those aren't vMix's alone,
+  and by 21.3 to 70.0 ms at other times. One camera's file
+  lost 23 of its 60 marks (not looked into).
 - **Replay's playback of several cameras together isn't measured:** Parker
   dropped it (2026-12-09), when Replay's recordings had been in step. What
   was tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at

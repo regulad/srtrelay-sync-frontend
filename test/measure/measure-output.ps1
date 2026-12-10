@@ -1,16 +1,19 @@
 <#
 .SYNOPSIS
-Measures how far apart vMix composites several SRT inputs' frames.
+Measures how far apart vMix composites several SRT or OMT inputs' frames and audio.
 
 .DESCRIPTION
-The SRT baseline of AGENTS.md's "Measuring vMix", from start to finish:
+The output measurement of AGENTS.md's "Measuring vMix", from start to
+finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
 
-1. It writes a preset of -Count SRT inputs, in a temporary folder.
-2. It starts vMix on it, out of sight (start-vmix.ps1), and send-srt.ps1,
+1. It writes a preset of the inputs, in a temporary folder.
+2. It starts vMix on it, out of sight (start-vmix.ps1), and the sender,
    which sends every input the same QR-numbered frames at the same instant,
-   each with its own audio marks (audio-marks.ps1).
-3. It adds a color input whose layers tile the SRT inputs, a grid over its
-   1920x1080 frame, and cuts it to the output. It turns every SRT input's
+   each with its own audio marks (audio-marks.ps1): send-srt.ps1 for SRT,
+   send-omt.ps1 for OMT. OMT's sender starts first, since the preset names
+   its sources by their addresses.
+3. It adds a color input whose layers tile the inputs, a grid over its
+   1920x1080 frame, and cuts it to the output. It turns every input's
    audio on (AudioOn), so that the output's audio mixes them all.
 4. It checks that a snapshot of the output reads a frame number in every
    tile, waiting up to -WarmupSeconds for that.
@@ -26,8 +29,9 @@ The SRT baseline of AGENTS.md's "Measuring vMix", from start to finish:
    its number, and prints how far each input's audio is from its video, and
    how far apart the inputs' audio is (marks.csv).
 
--SenderMode says who listens, as send-srt.ps1's -Mode does: Caller, the
-default, has FFmpeg call vMix's inputs, which listen. Listener has FFmpeg
+The other parameters are SRT's alone. -SenderMode says who listens, as
+send-srt.ps1's -Mode does: Caller, the default, has FFmpeg call vMix's
+inputs, which listen. Listener has FFmpeg
 listen and vMix's inputs call it, which disturbs what's measured: every
 few seconds, some inputs fell 12 to 14 frames behind the others. vMix's
 inputs calling srtrelay didn't, so that came from FFmpeg's listener
@@ -37,17 +41,25 @@ publishes each stream as `publish/tile<i>`, and vMix's inputs play them as
 `play/tile<i>`.
 
 .EXAMPLE
-./test/measure/measure-srt.ps1 -OutputFolder E:\measure\srt-1 -Seconds 60
+./test/measure/measure-output.ps1 -OutputFolder E:\measure\srt-1 -Seconds 60
+
+.EXAMPLE
+./test/measure/measure-output.ps1 -Transport OMT -OutputFolder E:\measure\omt-1 -Seconds 60
 #>
 [CmdletBinding()]
 param(
-    # Where capture.mkv, frames.csv, marks.csv and run.json go. Never
-    # vMix's storage folder, which Nextcloud syncs on Parker's machine.
+    # Where capture.mkv, frames.csv, marks.csv and run.json go, and for OMT,
+    # the sender's log, send.log, and libomt's, in omt. Never vMix's storage
+    # folder, which Nextcloud syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
+    [ValidateSet('SRT', 'OMT')] [string] $Transport = 'SRT',
     [ValidateRange(1, 9)] [int] $Count = 4,
-    [ValidateSet('Listener', 'Caller')] [string] $SenderMode = 'Caller',
     [int] $Seconds = 60,
     [int] $WarmupSeconds = 30,
+    # OMT's alone: each input's "Increase Buffer Size" (New-VMixOmtPreset).
+    [switch] $OmtIncreaseBuffer,
+    # SRT's alone, from here on.
+    [ValidateSet('Listener', 'Caller')] [string] $SenderMode = 'Caller',
     [int] $LatencyMs = 200,
     # vMix's "Use Hardware Decoder" on each input; Replay needs it off.
     [switch] $HardwareDecoder,
@@ -67,53 +79,66 @@ $rows = [int][Math]::Ceiling($Count / $columns)
 $tileWidth = [int](1920 / $columns)
 $tileHeight = [int](1080 / $rows)
 
-# The preset: vMix's inputs listen when the sender calls them, and call it
-# (or srtrelay) otherwise.
 $folder = [IO.Directory]::CreateTempSubdirectory('interposer-')
-$preset = Join-Path $folder.FullName 'measure-srt.vmix'
-if ($SrtRelay) { $SenderMode = 'Caller' }
-New-VMixSrtPreset -Path $preset -Count $Count -BasePort $BasePort -LatencyMs $LatencyMs -HardwareDecoder:$HardwareDecoder `
-    -Listen:($SenderMode -eq 'Caller' -and -not $SrtRelay) -SamePort:([bool]$SrtRelay) -StreamIdFormat $(if ($SrtRelay) { 'play/tile{0}' } else { '' })
-
-
+$preset = Join-Path $folder.FullName 'measure-output.vmix'
 $capture = Join-Path $OutputFolder 'capture.mkv'
+$senderLog = Join-Path $OutputFolder 'send.log'
 $senderJob = $null
 $relay = $null
 $vmixStarted = $false
-$run = [ordered]@{
-    Started = (Get-Date).ToString('o'); Count = $Count; SenderMode = $SenderMode; Relay = [bool]$SrtRelay
-    Seconds = $Seconds; LatencyMs = $LatencyMs; HardwareDecoder = [bool]$HardwareDecoder; Columns = $columns; Rows = $rows
+$run = [ordered]@{ Started = (Get-Date).ToString('o'); Transport = $Transport; Count = $Count; Seconds = $Seconds; Columns = $columns; Rows = $rows }
+if ($Transport -eq 'SRT') {
+    if ($SrtRelay) { $SenderMode = 'Caller' }
+    $run.SenderMode = $SenderMode; $run.Relay = [bool]$SrtRelay; $run.LatencyMs = $LatencyMs; $run.HardwareDecoder = [bool]$HardwareDecoder
+}
+# The sender's last words, for an error.
+function Get-SenderTail {
+    if ($senderJob) { (Receive-Job $senderJob -Keep | Select-Object -Last 2) -join ' ' }
+    elseif (Test-Path -LiteralPath $senderLog) { (Get-Content -LiteralPath $senderLog -Tail 2) -join ' ' }
 }
 try {
-    $send = {
-        param($script, $count, $mode, $port, $latency, $streamIds, $rate)
-        & $script -Count $count -Mode $mode -BasePort $port -LatencyMs $latency -StreamIdFormat $streamIds -Rate $rate *>&1
-    }
-    $streamIds = if ($SrtRelay) { 'publish/tile{0}' } else { '' }
-    $senderArguments = (Join-Path $PSScriptRoot 'send-srt.ps1'), $Count, $SenderMode, $BasePort, $LatencyMs, $streamIds, $rate
-    if ($SrtRelay) {
-        # srtrelay, on loopback, with any stream ID allowed and its HTTP API
-        # off. It inherits this console, so no window of its own opens.
-        $config = Join-Path $folder.FullName 'srtrelay.toml'
-        Set-Content -LiteralPath $config -Value @(
-            '[app]', "addresses = [`"127.0.0.1:$BasePort`"]", "latency = $LatencyMs"
-            '[api]', 'enabled = false', '[auth]', 'type = "static"', '[auth.static]', 'allow = ["*"]'
-        )
-        $relay = Start-Process -FilePath $SrtRelay -ArgumentList "-config `"$config`"" -NoNewWindow -PassThru `
-            -RedirectStandardOutput (Join-Path $OutputFolder 'srtrelay.out.log') -RedirectStandardError (Join-Path $OutputFolder 'srtrelay.err.log')
-        Start-Sleep -Seconds 1
-        if ($relay.HasExited) { throw "srtrelay exited at once: $(Get-Content (Join-Path $OutputFolder 'srtrelay.err.log') -Raw)" }
-        # The streams are published before vMix's inputs ask to play them.
-        $senderJob = Start-Job -ScriptBlock $send -ArgumentList $senderArguments
-        Start-Sleep -Seconds 2
-    } elseif ($SenderMode -eq 'Listener') {
-        # Whoever listens starts first.
-        $senderJob = Start-Job -ScriptBlock $send -ArgumentList $senderArguments
-        Start-Sleep -Seconds 2
+    if ($Transport -eq 'OMT') {
+        $omt = & (Join-Path $PSScriptRoot 'send-omt.ps1') -Count $Count -Rate $rate -Log $senderLog -Storage (Join-Path $OutputFolder 'omt') `
+            -Sends (Join-Path $OutputFolder 'sends.csv')
+        $run.Sources = $omt.Addresses
+        $run.IncreaseBuffer = [bool]$OmtIncreaseBuffer
+        New-VMixOmtPreset -Path $preset -Address $omt.Addresses -IncreaseBuffer:$OmtIncreaseBuffer
+    } else {
+        # vMix's inputs listen when the sender calls them, and call it (or
+        # srtrelay) otherwise.
+        New-VMixSrtPreset -Path $preset -Count $Count -BasePort $BasePort -LatencyMs $LatencyMs -HardwareDecoder:$HardwareDecoder `
+            -Listen:($SenderMode -eq 'Caller' -and -not $SrtRelay) -SamePort:([bool]$SrtRelay) -StreamIdFormat $(if ($SrtRelay) { 'play/tile{0}' } else { '' })
+        $send = {
+            param($script, $count, $mode, $port, $latency, $streamIds, $rate)
+            & $script -Count $count -Mode $mode -BasePort $port -LatencyMs $latency -StreamIdFormat $streamIds -Rate $rate *>&1
+        }
+        $streamIds = if ($SrtRelay) { 'publish/tile{0}' } else { '' }
+        $senderArguments = (Join-Path $PSScriptRoot 'send-srt.ps1'), $Count, $SenderMode, $BasePort, $LatencyMs, $streamIds, $rate
+        if ($SrtRelay) {
+            # srtrelay, on loopback, with any stream ID allowed and its HTTP
+            # API off. It inherits this console, so no window of its own
+            # opens.
+            $config = Join-Path $folder.FullName 'srtrelay.toml'
+            Set-Content -LiteralPath $config -Value @(
+                '[app]', "addresses = [`"127.0.0.1:$BasePort`"]", "latency = $LatencyMs"
+                '[api]', 'enabled = false', '[auth]', 'type = "static"', '[auth.static]', 'allow = ["*"]'
+            )
+            $relay = Start-Process -FilePath $SrtRelay -ArgumentList "-config `"$config`"" -NoNewWindow -PassThru `
+                -RedirectStandardOutput (Join-Path $OutputFolder 'srtrelay.out.log') -RedirectStandardError (Join-Path $OutputFolder 'srtrelay.err.log')
+            Start-Sleep -Seconds 1
+            if ($relay.HasExited) { throw "srtrelay exited at once: $(Get-Content (Join-Path $OutputFolder 'srtrelay.err.log') -Raw)" }
+            # The streams are published before vMix's inputs ask to play them.
+            $senderJob = Start-Job -ScriptBlock $send -ArgumentList $senderArguments
+            Start-Sleep -Seconds 2
+        } elseif ($SenderMode -eq 'Listener') {
+            # Whoever listens starts first.
+            $senderJob = Start-Job -ScriptBlock $send -ArgumentList $senderArguments
+            Start-Sleep -Seconds 2
+        }
     }
     & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset | Out-Null
     $vmixStarted = $true
-    if ($SenderMode -eq 'Caller' -and -not $SrtRelay) { $senderJob = Start-Job -ScriptBlock $send -ArgumentList $senderArguments }
+    if ($Transport -eq 'SRT' -and $SenderMode -eq 'Caller' -and -not $SrtRelay) { $senderJob = Start-Job -ScriptBlock $send -ArgumentList $senderArguments }
     $state = Get-VMixState
     $run.VMix = "$($state.vmix.version) $($state.vmix.edition)"
 
@@ -142,7 +167,7 @@ try {
             if ($read -ge $Count) { break }
             if ((Get-Date) -gt $deadline) {
                 $states = ((Get-VMixState).vmix.inputs.input | ForEach-Object { "$($_.number) $($_.title): $($_.state)" }) -join '; '
-                throw "Only $read of $Count tiles showed a frame number within $WarmupSeconds s. Inputs: $states. Sender: $((Receive-Job $senderJob -Keep | Select-Object -Last 2) -join ' ')"
+                throw "Only $read of $Count tiles showed a frame number within $WarmupSeconds s. Inputs: $states. Sender: $(Get-SenderTail)"
             }
         }
     } finally {
@@ -167,7 +192,8 @@ try {
     Invoke-VMixFunction StopExternal
 } finally {
     if ($senderJob) { Stop-Job $senderJob -ErrorAction SilentlyContinue; Remove-Job $senderJob -Force -ErrorAction SilentlyContinue }
-    & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort
+    if ($Transport -eq 'OMT') { & (Join-Path $PSScriptRoot 'send-omt.ps1') -Stop }
+    else { & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort }
     if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') }
     if ($relay) { Stop-Process -Id $relay.Id -Force -ErrorAction SilentlyContinue; $relay.WaitForExit(10000) | Out-Null }
     Remove-VMixWorkFolder -Path $folder.FullName
@@ -178,4 +204,9 @@ $frames | Export-Csv -LiteralPath (Join-Path $OutputFolder 'frames.csv') -NoType
 $marks = @(Measure-MarkSync -Frames $frames -Marks @(Read-Mark $capture) -Count $Count -Rate $rate)
 Write-MarkSummary -Rows $marks -Count $Count -Title "vMix's output audio"
 $marks | Export-Csv -LiteralPath (Join-Path $OutputFolder 'marks.csv') -NoTypeInformation
+if ($Transport -eq 'OMT') {
+    # What the sender put between the sources while the capture ran.
+    $from = ([datetime] $run.CaptureStarted - $omt.Started).TotalSeconds
+    & (Join-Path $PSScriptRoot 'read-sends.ps1') -Path (Join-Path $OutputFolder 'sends.csv') -Rate $rate -From $from -To ($from + $Seconds)
+}
 $run | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputFolder 'run.json')

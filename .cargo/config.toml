@@ -1,0 +1,9 @@
+# Windows 11 on x64, at the x86-64-v3 level (AGENTS.md, "Scope").
+[build]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[env]
+# The FFmpeg that ffmpeg-sys-next links, as tools/ffmpeg.ps1 fetches it.
+FFMPEG_DIR = { value = "third_party/ffmpeg", relative = true }
+# libomt, as tools/libomt.ps1 fetches it.
+LIBOMT_DIR = { value = "third_party/libomt", relative = true }

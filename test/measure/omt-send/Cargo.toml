@@ -1,0 +1,21 @@
+[package]
+name = "omt-send"
+version = "0.0.0"
+description = "Sends numbered frames, and audio marks, to several OMT sources at once, for measuring vMix"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+# FFmpeg's libavfilter runs the measurements' filtergraphs (tools/ffmpeg.ps1
+# fetches the build it links). ffmpeg-next 9.1.0 doesn't build without
+# format, which brings codec.
+ffmpeg-next = { version = "9.1.0", default-features = false, features = ["format", "filter"] }
+
+[build-dependencies]
+# Rust declarations for libomt.h, as tools/libomt.ps1 fetches it. Not the
+# `libomt` crate, whose repository link answered 404 (2026-12-09), nor
+# `openmediatransport`, a reimplementation that isn't OMT's own and claims
+# no interoperation with vMix: measuring vMix wants OMT's own library.
+bindgen = "0.73.2"

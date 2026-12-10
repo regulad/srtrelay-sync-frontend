@@ -78,6 +78,30 @@ function New-VMixSrtPreset {
     Set-Content -LiteralPath $Path -Value (@('<XML>', '  <Version>9</Version>') + $inputs + '</XML>')
 }
 
+function New-VMixOmtPreset {
+    # Writes a preset of an OMT input for each of -Address, a source's OMT
+    # address (`HOSTNAME (name)`, as send-omt.ps1 returns them), in order, for
+    # start-vmix.ps1 to open: AddInput can't add an OMT input either. An OMT
+    # input is the element <Input> with Type="4100", which names its source in
+    # OMTAddress, as vMix 30.0.0.38 saved it (SavePreset) for inputs added in
+    # its Add Input window (2026-12-09). vMix titles them "OMT <address>".
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [Parameter(Mandatory)] [string[]] $Address,
+        # Each input's "Increase Buffer Size", which vMix's help says "can
+        # improve the smoothness of the video" and adds about 5 frames of
+        # latency (help29, NDIandOMT.html); saved as OMTIncreaseBuffer.
+        [switch] $IncreaseBuffer
+    )
+    # The clipping attributes are each input's crop, as New-VMixSrtPreset's.
+    $inputs = foreach ($source in $Address) {
+        "  <Input Type=`"4100`" Key=`"$([guid]::NewGuid())`" OMTAddress=`"$([Security.SecurityElement]::Escape($source))`"" +
+        " OMTIncreaseBuffer=`"$([bool]$IncreaseBuffer)`"" +
+        ' VideoShader_ClippingX1="0" VideoShader_ClippingX2="1" VideoShader_ClippingY1="0" VideoShader_ClippingY2="1" />'
+    }
+    Set-Content -LiteralPath $Path -Value (@('<XML>', '  <Version>9</Version>') + $inputs + '</XML>')
+}
+
 function Remove-VMixWorkFolder {
     # Removes a run's temporary folder once vMix has stopped. vMix may hold
     # its files for a moment after it exits: removed at once, quietly, 13
@@ -94,4 +118,4 @@ function Remove-VMixWorkFolder {
     }
 }
 
-Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, Remove-VMixWorkFolder
+Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, New-VMixOmtPreset, Remove-VMixWorkFolder

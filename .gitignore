@@ -7,3 +7,5 @@
 # Recordings of vMix's output, which the measurements make and read back.
 *.mp4
 *.ts
+# FFmpeg and libomt, as tools/ffmpeg.ps1 and tools/libomt.ps1 fetch them.
+/third_party/
