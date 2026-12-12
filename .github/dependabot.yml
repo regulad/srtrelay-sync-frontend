@@ -32,6 +32,12 @@ updates:
       cargo:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # win-vcam's own versions (Cargo.toml), which move with the
+      # win-vcam-rs commit: either alone puts two windows-core in the build,
+      # whose GUIDs don't match.
+      - dependency-name: windows
+      - dependency-name: windows-core
 
   - package-ecosystem: github-actions
     directory: /
