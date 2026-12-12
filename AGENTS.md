@@ -41,17 +41,38 @@ project.
     from measuring it. vMix may be run for experiments freely.
   - New code is Go (2026-12-11), so that the frontend builds srtrelay's
     packages in from `feat/sync`, at a pinned commit, rather than running
-    srtrelay beside it. What it adds is what doesn't belong in a fork that
-    may go upstream: the named pipe, which is Windows' alone, its service
-    and packaging, and its configuration for vMix. The measurement
-    tooling's senders, in `test/measure`, are Rust.
+    srtrelay beside it. What it adds is what belongs to a vMix machine
+    alone: the named pipe, which is Windows', its service and packaging,
+    and its configuration for vMix. Upstream declined the alignment itself
+    (`voc/srtrelay#94`, closed: "this code doesn't belong in this
+    repository"), so it lives in Parker's fork. The measurement tooling's
+    senders, in `test/measure`, are Rust.
+  - The frontend takes srtrelay from that fork, at a commit of `feat/sync`,
+    and Parker treats `feat/sync` as a hard fork, though the rest of the
+    fork isn't one: what the frontend needs from srtrelay goes onto
+    `feat/sync`, which isn't kept fit to submit upstream. The fork keeps
+    upstream's module path, `github.com/voc/srtrelay`, so a `go.mod` takes
+    it through a `replace` directive.
   - A UI, if the frontend has one, is WinUI 3 in Go, through
     `deploymenttheory/go-bindings-windowsappsdk` (2026-12-11), so that the
-    frontend stays pure Go. It's the one Go binding of WinUI 3 there is, MIT
-    and without cgo, and it's experimental: one maintainer, one release
-    (v0.1.0, 2026-08-03), and nothing but dependency updates since August
-    2026. An app that isn't packaged ships the Windows App SDK's bootstrap
-    DLL beside its executable, as its README says.
+    frontend stays pure Go, if it covers the whole UI, the tray icon
+    included, as Parker decided. It's the one Go binding of
+    WinUI 3 there is, MIT and without cgo, and it's experimental: one
+    maintainer, one release (v0.1.0, 2026-08-03), and nothing but
+    dependency updates since August 2026. An app that isn't packaged ships
+    the Windows App SDK's bootstrap DLL beside its executable, as its
+    README says. WinUI 3 has no tray icon of its own: Koala's is
+    `windows-reactor`'s `NotifyIcon`, over Win32's `Shell_NotifyIcon`, with
+    `Shell_NotifyIconGetRect` placing its window. Go has no such component,
+    so a tray would be built on those functions.
+    `deploymenttheory/go-bindings-win32`, on which the WinUI binding is
+    built, has them, and `SHAppBarMessage` and `TrackPopupMenuEx` too.
+  - The installer keeps the machine's clock accurate as ChronoTV's does, as
+    Parker decided: the same choice, page and custom actions (ChronoTV's
+    AGENTS.md, "Keeping the clock accurate"). The frontend holds each frame
+    until its stamp plus the target latency by the vMix machine's own
+    clock, so that clock has to agree with the publishers' as theirs agree
+    with each other.
   - Koala's virtual camera (`koala-vcam` and `koala-vcam-source`) moved to a
     common repository rather than being copied, once this project used one
     (2026-12-10): `regulad/win-vcam-rs` (the name is Parker's), whose
