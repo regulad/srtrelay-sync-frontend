@@ -8,8 +8,9 @@ finish, of -Count inputs of one -Transport: SRT, the baseline, OMT, or
 Camera, the interposer's virtual cameras, which vcam.ps1 installs.
 
 1. It writes a preset of the inputs, in a temporary folder.
-2. It attaches beamdump's speaker, which plays nowhere (beamdump.ps1), and
-   starts vMix on the preset, out of sight (start-vmix.ps1), playing its
+2. It checks that beamdump's service has its speaker, which plays nowhere,
+   attached (beamdump.ps1), and starts vMix on the preset, out of sight
+   (start-vmix.ps1), playing its
    Master Output to the speaker and its Headphones to none
    (New-VMixAudioOutputSetting), and checks that vMix plays to no other
    device, so that nothing it plays is heard. Then it starts the sender,
@@ -29,11 +30,10 @@ Camera, the interposer's virtual cameras, which vcam.ps1 installs.
    `vMix Video` (1280x720 at 59.94, the only mode it offers) and `vMix
    Audio` (the master mix, 48 kHz stereo), losslessly for -Seconds, to
    capture.mkv in -OutputFolder.
-6. However that goes, it stops the sender, vMix (stop-vmix.ps1), and then
-   beamdump, which vMix mustn't outlive.
+6. However that goes, it stops the sender and vMix (stop-vmix.ps1).
 7. It reads the capture's tiles (read-tiles.ps1) into frames.csv, prints
-   the summary, and writes the run's settings to run.json, with what
-   beamdump took.
+   the summary, and writes the run's settings to run.json, with beamdump's
+   version.
 8. Except for Camera, it reads the audio marks in the mix, names each
    one's input by its place in the cycle, pairs it with the frame of that
    input's tile that shows its number, and prints how far each input's
@@ -63,10 +63,10 @@ publishes each stream as `publish/tile<i>`, and vMix's inputs play them as
 #>
 [CmdletBinding()]
 param(
-    # Where capture.mkv, frames.csv, marks.csv, run.json and beamdump.log go,
-    # for OMT and Camera, the sender's log, send.log, and its sends,
-    # sends.csv, and for OMT, libomt's, in omt. Never vMix's storage folder,
-    # which Nextcloud syncs on Parker's machine.
+    # Where capture.mkv, frames.csv, marks.csv and run.json go, for OMT and
+    # Camera, the sender's log, send.log, and its sends, sends.csv, and for
+    # OMT, libomt's, in omt. Never vMix's storage folder, which Nextcloud
+    # syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
     [ValidateSet('SRT', 'OMT', 'Camera')] [string] $Transport = 'SRT',
     [ValidateRange(1, 9)] [int] $Count = 4,
@@ -102,8 +102,6 @@ $capture = Join-Path $OutputFolder 'capture.mkv'
 $senderLog = Join-Path $OutputFolder 'send.log'
 $senderJob = $null
 $relay = $null
-$beamdump = $null
-$beamdumpLog = Join-Path $OutputFolder 'beamdump.log'
 $vmixStarted = $false
 $run = [ordered]@{ Started = (Get-Date).ToString('o'); Transport = $Transport; Count = $Count; Seconds = $Seconds; Columns = $columns; Rows = $rows }
 if ($Transport -eq 'SRT') {
@@ -167,7 +165,8 @@ try {
         $playing = @(Get-PlaybackSession $vmix.Id | Where-Object State -ne 'Expired' | ForEach-Object Device | Sort-Object -Unique)
         if ($playing) { throw "vMix plays to $($playing -join ', '), though both its outputs are None" }
     } else {
-        $beamdump = Start-Beamdump -Log $beamdumpLog
+        $beamdump = Get-Beamdump
+        $run.Beamdump = $beamdump.Version
         $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset `
             -Setting (New-VMixAudioOutputSetting -MasterOutput $beamdump.Speaker -Headphones None)
         $vmixStarted = $true
@@ -231,10 +230,6 @@ try {
     elseif ($Transport -eq 'Camera') { & (Join-Path $PSScriptRoot 'send-vcam.ps1') -Stop }
     else { & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort }
     if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') }
-    if ($beamdump) {
-        $stopped = @(Stop-Beamdump $beamdump)
-        $run.Beamdump = @(Get-Content -LiteralPath $beamdumpLog -Tail 1) + $stopped
-    }
     if ($relay) { Stop-Process -Id $relay.Id -Force -ErrorAction SilentlyContinue; $relay.WaitForExit(10000) | Out-Null }
     Remove-VMixWorkFolder -Path $folder.FullName
 }

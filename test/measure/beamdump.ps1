@@ -1,25 +1,17 @@
 # beamdump (regulad/beamdump), the speaker that plays nowhere, for vMix's
-# Master Output and Headphones (AGENTS.md, "Measuring vMix"). Dot-source it.
+# Master Output (AGENTS.md, "Measuring vMix"). Dot-source it.
 #
-# Start-Beamdump attaches the speaker, `Speakers (beamdump)`, and puts back
+# beamdump's package installs it as the beamdump service, which keeps the
+# speaker, `Speakers (beamdump)`, attached while Windows runs, and puts back
 # Windows' default playback devices, which Windows moves to the speaker as it
-# appears (beamdump's AGENTS.md): Parker had that done by whoever attaches
-# it, not by beamdump (2026-12-10). Stop-Beamdump detaches it, whether
-# beamdump stops when asked or has to be killed, and checks the defaults
-# again. Everything Start-Beamdump took, it gives back if it fails.
+# appears. So a measurement attaches nothing: Get-Beamdump checks that the
+# service runs and Windows shows its speaker.
 
-# The default devices, and setting them. Windows documents reading them
-# (IMMDeviceEnumerator) but not setting them: IPolicyConfig, which every tool
-# that sets them uses, is undocumented. Its class and interface IDs, and the
-# order of its methods, are com-policy-config's (sidit77/com-policy-config,
-# MIT, src/lib.rs at 55f092d8). Only SetDefaultEndpoint, the eleventh after
-# IUnknown's, is called, so the ten before it hold only their places.
-#
-# Also which devices a process plays to: its audio sessions on each, through
+# Which devices a process plays to: its audio sessions on each, through
 # IAudioSessionManager2, whose interfaces and the order of their methods are
-# the Windows SDK's (10.0.26100.0, audiopolicy.h and mmdeviceapi.h). A
-# method that isn't called holds only its place, as in IPolicyConfig.
-if (-not ('Interposer.DefaultPlayback' -as [type])) {
+# the Windows SDK's (10.0.26100.0, audiopolicy.h and mmdeviceapi.h). A method
+# that isn't called holds only its place.
+if (-not ('Interposer.PlaybackSessions' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -31,7 +23,6 @@ namespace Interposer {
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceEnumerator {
         [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
-        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
     }
 
     [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -76,75 +67,42 @@ namespace Interposer {
         [PreserveSig] int GetProcessId(out int processId);
     }
 
-    [ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")] class PolicyConfigClient {}
-
-    [ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IPolicyConfig {
-        void GetMixFormat();
-        void GetDeviceFormat();
-        void ResetDeviceFormat();
-        void SetDeviceFormat();
-        void GetProcessingPeriod();
-        void SetProcessingPeriod();
-        void GetShareMode();
-        void SetShareMode();
-        void GetPropertyValue();
-        void SetPropertyValue();
-        [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
-    }
-
-    public static class DefaultPlayback {
-        // eRender, and the roles: eConsole 0, eMultimedia 1, eCommunications 2.
-        internal const int Render = 0;
-
-        internal static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
-
-        // The default playback device's ID for a role, or null if there's none.
-        public static string Get(int role) {
-            var devices = (IMMDeviceEnumerator) new MMDeviceEnumerator();
-            IMMDevice device;
-            if (devices.GetDefaultAudioEndpoint(Render, role, out device) != 0) return null;
-            string id;
-            Check(device.GetId(out id));
-            return id;
-        }
-
-        public static void Set(string id, int role) {
-            Check(((IPolicyConfig) new PolicyConfigClient()).SetDefaultEndpoint(id, role));
-        }
-    }
-
     public static class PlaybackSessions {
+        // eRender.
+        const int Render = 0;
+
+        static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
+
         // Each audio session of the process on an active playback device
         // (DEVICE_STATE_ACTIVE), as "<device ID>\t<AudioSessionState>".
         public static List<string> Of(int processId) {
             var found = new List<string>();
             IMMDeviceCollection devices;
-            DefaultPlayback.Check(((IMMDeviceEnumerator) new MMDeviceEnumerator()).EnumAudioEndpoints(DefaultPlayback.Render, 1, out devices));
+            Check(((IMMDeviceEnumerator) new MMDeviceEnumerator()).EnumAudioEndpoints(Render, 1, out devices));
             int count;
-            DefaultPlayback.Check(devices.GetCount(out count));
+            Check(devices.GetCount(out count));
             for (int i = 0; i < count; i++) {
                 IMMDevice device;
-                DefaultPlayback.Check(devices.Item(i, out device));
+                Check(devices.Item(i, out device));
                 string id;
-                DefaultPlayback.Check(device.GetId(out id));
+                Check(device.GetId(out id));
                 var iid = typeof(IAudioSessionManager2).GUID;
                 object manager;
                 // CLSCTX_INPROC_SERVER.
-                DefaultPlayback.Check(device.Activate(ref iid, 1, IntPtr.Zero, out manager));
+                Check(device.Activate(ref iid, 1, IntPtr.Zero, out manager));
                 IAudioSessionEnumerator sessions;
-                DefaultPlayback.Check(((IAudioSessionManager2) manager).GetSessionEnumerator(out sessions));
+                Check(((IAudioSessionManager2) manager).GetSessionEnumerator(out sessions));
                 int n;
-                DefaultPlayback.Check(sessions.GetCount(out n));
+                Check(sessions.GetCount(out n));
                 for (int j = 0; j < n; j++) {
                     object control;
-                    DefaultPlayback.Check(sessions.GetSession(j, out control));
+                    Check(sessions.GetSession(j, out control));
                     var session = (IAudioSessionControl2) control;
                     int owner, state;
                     // A session of several processes answers with a success
                     // code that isn't S_OK, and no single process.
                     if (session.GetProcessId(out owner) != 0 || owner != processId) continue;
-                    DefaultPlayback.Check(session.GetState(out state));
+                    Check(session.GetState(out state));
                     found.Add(id + "\t" + state);
                 }
             }
@@ -155,32 +113,12 @@ namespace Interposer {
 '@
 }
 
-$PlaybackRoles = [ordered] @{ Console = 0; Multimedia = 1; Communications = 2 }
-
-# The default playback device of each role, by its ID.
-function Get-DefaultPlayback {
-    $defaults = [ordered] @{}
-    foreach ($role in $PlaybackRoles.Keys) { $defaults[$role] = [Interposer.DefaultPlayback]::Get($PlaybackRoles[$role]) }
-    $defaults
-}
-
 # A playback device's name, from its ID (`{0.0.0.00000000}.{GUID}`), which
 # ends its endpoint's PnP instance ID.
 function Get-PlaybackName([string] $Id) {
     if (-not $Id) { return '(none)' }
     $endpoint = Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Where-Object InstanceId -like "*\$Id"
     if ($endpoint) { $endpoint.FriendlyName } else { $Id }
-}
-
-# Puts back each role's default that differs from -Defaults, and says which.
-function Restore-DefaultPlayback([System.Collections.IDictionary] $Defaults) {
-    $now = Get-DefaultPlayback
-    foreach ($role in $PlaybackRoles.Keys) {
-        if ($Defaults[$role] -and $now[$role] -ne $Defaults[$role]) {
-            [Interposer.DefaultPlayback]::Set($Defaults[$role], $PlaybackRoles[$role])
-            "$role $(Get-PlaybackName $now[$role]) -> $(Get-PlaybackName $Defaults[$role])"
-        }
-    }
 }
 
 # The playback devices a process has an audio session on, by name, each with
@@ -214,93 +152,17 @@ function Assert-PlaysOnlyToBeamdump([int] $ProcessId, [string] $Speaker, [int] $
     }
 }
 
-# beamdump.exe: an installed one, else the clone beside the interposer's,
-# built.
-function Find-Beamdump {
-    $installed = Get-Command beamdump.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($installed) { return $installed.Source }
-    $manifest = Join-Path $PSScriptRoot '..\..\..\beamdump\Cargo.toml'
-    if (-not (Test-Path -LiteralPath $manifest)) { throw "beamdump isn't installed, nor cloned beside the interposer (regulad/beamdump)" }
-    $built = @(& cargo build --release --quiet --manifest-path $manifest --message-format=json-render-diagnostics)
-    if ($LASTEXITCODE -ne 0) { throw "cargo couldn't build beamdump ($LASTEXITCODE)" }
-    $built | ForEach-Object { ConvertFrom-Json -InputObject $_ } |
-        Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable } | Select-Object -Last 1 -ExpandProperty executable
-}
-
-# Attaches the speaker, and returns once it's there and Windows' defaults are
-# back: an object for Stop-Beamdump, with the process (Process), its
-# usbip-win2 port (Port), the speaker's name as Windows gives it (Speaker),
-# the defaults as they were (Defaults), the stop file (StopFile), and what
-# was put back (Restored). beamdump's output goes to -Log, its errors beside
-# it, in .err.log.
-function Start-Beamdump {
-    param(
-        [Parameter(Mandatory)] [string] $Log,
-        [int] $TimeoutSeconds = 30,
-        # How long the defaults must stay put before the speaker counts as
-        # settled. Windows moved them within 2 s of the speaker's appearing
-        # (2026-12-10).
-        [int] $SettleSeconds = 3
-    )
-    if (Get-Process beamdump -ErrorAction SilentlyContinue) { throw 'beamdump is already running' }
-    $program = Find-Beamdump
-    $defaults = Get-DefaultPlayback
-    $stopFile = Join-Path ([IO.Directory]::CreateTempSubdirectory('beamdump-')).FullName 'stop'
-    $errors = [IO.Path]::ChangeExtension($Log, '.err.log')
-    $process = Start-Process -FilePath $program -ArgumentList "--stop-file `"$stopFile`"" -NoNewWindow -PassThru `
-        -RedirectStandardOutput $Log -RedirectStandardError $errors
-    # Without its handle held, the process may lose its exit code.
-    $null = $process.Handle
-    $beamdump = [pscustomobject] @{ Process = $process; Port = $null; Speaker = $null; Defaults = $defaults; StopFile = $stopFile; Restored = @() }
-    $started = $false
-    try {
-        $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-        while (-not $beamdump.Port) {
-            Start-Sleep -Milliseconds 200
-            if ((Get-Content -LiteralPath $Log -Raw -ErrorAction SilentlyContinue) -match "usbip-win2's port (\d+)") { $beamdump.Port = [int] $Matches[1] }
-            elseif ($process.HasExited) { throw "beamdump exited ($($process.ExitCode)): $(Get-Content -LiteralPath $errors -Raw)" }
-            elseif ((Get-Date) -gt $deadline) { throw "beamdump didn't attach within $TimeoutSeconds s" }
-        }
-        while (-not ($beamdump.Speaker = (Get-BeamdumpSpeaker | Select-Object -First 1).FriendlyName)) {
-            if ((Get-Date) -gt $deadline) { throw "Windows didn't show beamdump's speaker within $TimeoutSeconds s" }
-            Start-Sleep -Milliseconds 200
-        }
-        $still = Get-Date
-        while (((Get-Date) - $still).TotalSeconds -lt $SettleSeconds) {
-            if ((Get-Date) -gt $deadline) { throw "Windows' default playback devices didn't settle within $TimeoutSeconds s" }
-            $put = @(Restore-DefaultPlayback $defaults)
-            if ($put) { $beamdump.Restored += $put; $still = Get-Date }
-            Start-Sleep -Milliseconds 200
-        }
-        $started = $true
-        $beamdump
-    } finally {
-        if (-not $started) { Stop-Beamdump $beamdump | Out-Null }
-    }
-}
-
-# Detaches the speaker: asks beamdump to stop, kills it if it doesn't, and
-# then detaches its port itself. Puts back any default that moved. Says what
-# it did.
-function Stop-Beamdump($Beamdump, [int] $TimeoutSeconds = 15) {
-    $process = $Beamdump.Process
-    if (-not $process.HasExited) {
-        New-Item -ItemType File -Path $Beamdump.StopFile -Force | Out-Null
-        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-            $process.WaitForExit(5000) | Out-Null
-            "killed beamdump: it didn't stop within $TimeoutSeconds s"
-        }
-    }
-    # beamdump detaches its port when it stops. Killed, it can't, but
-    # usbip-win2 then drops the device itself, within 2 s (2026-12-10): this
-    # is in case it ever doesn't. Only beamdump's own port, as usbip-audio
-    # asks of everything sharing usbip-win2's driver.
-    if ($Beamdump.Port -and $process.ExitCode -ne 0) {
-        $usbip = Join-Path $env:ProgramFiles 'USBip\usbip.exe'
-        $detached = (& $usbip detach --port $Beamdump.Port 2>&1) -join ' '
-        if ($detached -notmatch 'not connected') { "usbip detach --port $($Beamdump.Port): $detached" }
-    }
-    Remove-Item -LiteralPath (Split-Path $Beamdump.StopFile) -Recurse -Force -ErrorAction SilentlyContinue
-    Restore-DefaultPlayback $Beamdump.Defaults
+# The beamdump service's speaker: its name as Windows gives it (Speaker), and
+# the installed beamdump's version (Version), for a run's record. Fails unless
+# the service runs and Windows shows the speaker.
+function Get-Beamdump {
+    $service = Get-CimInstance Win32_Service -Filter "Name = 'beamdump'"
+    if (-not $service) { throw "beamdump isn't installed: install its package, from https://github.com/regulad/beamdump/releases" }
+    if ($service.State -ne 'Running') { throw "beamdump's service is $($service.State), not running" }
+    $speaker = (Get-BeamdumpSpeaker | Select-Object -First 1).FriendlyName
+    if (-not $speaker) { throw "beamdump's service runs, but Windows shows no speaker of it" }
+    # The service's command line is its program, quoted, and `service`.
+    # --version prints the version and exits, before anything attaches.
+    $program = ($service.PathName -split '"')[1]
+    [pscustomobject] @{ Speaker = $speaker; Version = (& $program --version) -join ' ' }
 }

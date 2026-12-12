@@ -168,9 +168,9 @@ interposer's own way in isn't decided. Window capture was then dropped
   `start-vmix.ps1` and `stop-vmix.ps1` start and stop vMix, and
   `vmix.psm1` calls its API and writes its presets and the setting that
   chooses its audio devices. `audio-marks.ps1` makes and reads the audio
-  marks, `beamdump.ps1` attaches and detaches the speaker that plays
-  nowhere and checks what a process plays to (below), and `ui/` holds the
-  helpers that work vMix's windows.
+  marks, `beamdump.ps1` checks that beamdump's service has the speaker
+  that plays nowhere attached, and what a process plays to (below), and
+  `ui/` holds the helpers that work vMix's windows.
 - **The senders are Rust,** in the Cargo workspace at the repository's
   root, whose `rustfmt.toml` sets rustfmt's 120 columns, as Koala's and
   win-vcam-rs's. `paced-graph` (`test/measure/paced-graph`) is what they
@@ -250,8 +250,11 @@ interposer's own way in isn't decided. Window capture was then dropped
   set, and a run's marks were heard on Parker's (2026-12-09). So each
   measurement plays its Master Output to beamdump (`regulad/beamdump`, made
   for this on 2026-12-09), a USB speaker over USB/IP that drops what it's
-  played, and its Headphones to none. The help gives no function that sets
-  them. vMix 30.0.0.38 did (2026-12-10):
+  played, and its Headphones to none. beamdump's package installs it as a
+  service that keeps the speaker attached while Windows runs, so a
+  measurement attaches nothing, and fails unless the service runs and
+  Windows shows its speaker (`Get-Beamdump`). The help gives no function
+  that sets vMix's outputs. vMix 30.0.0.38 did (2026-12-10):
   - Its Settings window sets them, on its Audio Outputs page, where each
     one's list holds `Default Windows Playback Device`, `None` and every
     playback device. On OK, it asked "Restart vMix to apply changes?", and
@@ -262,16 +265,13 @@ interposer's own way in isn't decided. Window capture was then dropped
   - vMix then played to beamdump alone from its first second, and without
     the setting, to Windows' default device. Each measurement checks which
     devices vMix holds an audio session on (`Assert-PlaysOnlyToBeamdump`)
-    before any input's audio is on, and stops beamdump only once vMix has
-    stopped.
+    before any input's audio is on.
   - A camera run has no audio to play, so it plays both outputs to `None`,
     without beamdump, and checks that vMix holds no audio session at all.
 
   Windows moves its default playback devices to the speaker as it appears,
-  so `beamdump.ps1` puts them back, as Parker asked of whoever attaches it
-  (2026-12-10). It did on the first attach of two in a row; on the second,
-  Windows left them alone. When beamdump was killed without detaching,
-  usbip-win2 dropped the speaker within 2 s.
+  and beamdump's service puts them back itself, as Parker decided
+  (beamdump's AGENTS.md).
 - **vMix's own recorder can't be set up through its API:** no function sets
   its format, folder, or file name (vMix staff, on its forum, 2022), and a
   preset's `RecordingSettings` hold only the size and the frame rate. Never
