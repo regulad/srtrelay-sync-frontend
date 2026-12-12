@@ -14,6 +14,12 @@ the same instant. Other programs on the machine can read that time from it.
 > Consider [OBS](https://obsproject.com/) with
 > [ChronoTV](https://github.com/regulad/ChronoTV) for new productions.
 
+## SRT
+
+Its SRT support matches or exceeds that of upstream
+[srtrelay](https://github.com/voc/srtrelay), whose code it builds on. Like
+srtrelay, it doesn't support SRT's encryption.
+
 ## LLM usage
 
 <!--AI_USAGE_DISCLOSED-->

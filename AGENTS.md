@@ -1,10 +1,10 @@
 # Agent notes for srtrelay-sync-frontend
 
-srtrelay-sync-frontend is a program on the vMix machine. It takes in several
-SRT streams from OBS machines running ChronoTV (`regulad/ChronoTV`), lines
-their frames up by the time each frame carries, and relays each stream to
-vMix, on loopback, as an input of its own, so that the frames vMix gets
-together were rendered at the same instant. Other programs on the machine
+srtrelay-sync-frontend is a program on the vMix machine. It calls several
+SRT sources, the streams of OBS machines running ChronoTV
+(`regulad/ChronoTV`), lines their frames up by the time each frame carries,
+and relays each stream to vMix, on loopback, as an input of its own, so that
+the frames vMix gets together were rendered at the same instant. Other programs on the machine
 learn from it when the frames it relays were rendered (What else it feeds,
 below). Being srtrelay's alignment (`regulad/srtrelay`'s `feat/sync`) with
 what a vMix machine needs around it, Parker named it srtrelay-sync-frontend
@@ -47,32 +47,32 @@ project.
     (`voc/srtrelay#94`, closed: "this code doesn't belong in this
     repository"), so it lives in Parker's fork. The measurement tooling's
     senders, in `test/measure`, are Rust.
-  - The frontend takes srtrelay from that fork, at a commit of `feat/sync`,
-    and Parker treats `feat/sync` as a hard fork, though the rest of the
-    fork isn't one: what the frontend needs from srtrelay goes onto
-    `feat/sync`, which isn't kept fit to submit upstream. The fork keeps
-    upstream's module path, `github.com/voc/srtrelay`, so a `go.mod` takes
-    it through a `replace` directive.
-  - A UI, if the frontend has one, is WinUI 3 in Go, through
-    `deploymenttheory/go-bindings-windowsappsdk` (2026-12-11), so that the
-    frontend stays pure Go, if it covers the whole UI, the tray icon
-    included, as Parker decided. It's the one Go binding of
-    WinUI 3 there is, MIT and without cgo, and it's experimental: one
-    maintainer, one release (v0.1.0, 2026-08-03), and nothing but
-    dependency updates since August 2026. An app that isn't packaged ships
-    the Windows App SDK's bootstrap DLL beside its executable, as its
-    README says. WinUI 3 has no tray icon of its own: Koala's is
-    `windows-reactor`'s `NotifyIcon`, over Win32's `Shell_NotifyIcon`, with
-    `Shell_NotifyIconGetRect` placing its window. Go has no such component,
-    so a tray would be built on those functions.
-    `deploymenttheory/go-bindings-win32`, on which the WinUI binding is
-    built, has them, and `SHAppBarMessage` and `TrackPopupMenuEx` too.
-  - The installer keeps the machine's clock accurate as ChronoTV's does, as
-    Parker decided: the same choice, page and custom actions (ChronoTV's
-    AGENTS.md, "Keeping the clock accurate"). The frontend holds each frame
-    until its stamp plus the target latency by the vMix machine's own
-    clock, so that clock has to agree with the publishers' as theirs agree
-    with each other.
+  - The frontend takes srtrelay from that fork, at `feat/sync`'s
+    `2390389`, and nothing more goes onto `feat/sync`, as Parker decided:
+    what the frontend needs that srtrelay lacks, it does itself, through
+    srtrelay's exported packages. The fork keeps upstream's module path,
+    `github.com/voc/srtrelay`, so a `go.mod` takes it through a `replace`
+    directive.
+  - The frontend is an application the operator sees and drives, as Parker
+    decided: a tray icon, and a Win32 window that configures it, as
+    `regulad/restreamlocal`'s window does. Its operators are spread across
+    the world without support at hand, so nothing is configured by policy
+    or by editing a file. The UI is `tailscale/walk` (BSD-3-Clause, pure Go,
+    Win32's own controls, with a `NotifyIcon`), which Tailscale maintains,
+    so that the frontend is one Go program with nothing to install beside
+    it. WinUI 3 was dropped for it, as Parker decided, to ship sooner: Go's
+    one binding of it, `deploymenttheory/go-bindings-windowsappsdk`, is
+    experimental (one maintainer, v0.1.0), and it and Koala's
+    `windows-reactor` both need the Windows App Runtime installed.
+  - The installer is a Rust crate on `regulad/fe-msi-kit`, as beamdump's
+    and ChronoTV's are, and keeps the machine's clock accurate as
+    ChronoTV's does, as Parker decided: the same choice, page and custom
+    actions (ChronoTV's AGENTS.md, "Keeping the clock accurate"). The
+    frontend holds each frame until its stamp plus the target latency by
+    the vMix machine's own clock, so that clock has to agree with the
+    publishers' as theirs agree with each other. The custom actions are
+    copied from ChronoTV's `chronotv-msi-ca`, not shared: Parker expects no
+    more than a couple of projects ever to need them.
   - Koala's virtual camera (`koala-vcam` and `koala-vcam-source`) moved to a
     common repository rather than being copied, once this project used one
     (2026-12-10): `regulad/win-vcam-rs` (the name is Parker's), whose
@@ -95,6 +95,18 @@ project.
     offset steady through the run (What the measurements found). SRT
     carries each stream's audio too, though vMix doesn't hold SRT inputs'
     audio together as it holds their video (also there).
+  - The frontend calls its sources, as Parker decided: it takes the place
+    of vMix's inputs, which called srtrelay in his productions, and vMix's
+    inputs call the frontend instead. The operator enters the sources in its
+    UI, and it tells them how to point each receiver at its synchronized
+    stream. srtrelay only listens, so the caller is the frontend's own: it
+    dials each source with `datarhei/gosrt`, srtrelay's SRT library, and
+    hands the connection to srtrelay's `Server.Handle` (`srt/server.go`) as
+    a publisher of a local stream, so that srtrelay's own publishing path
+    aligns it. vMix's inputs play the local streams from the same server,
+    on loopback. Its SRT support matches or exceeds upstream srtrelay's
+    (`README.md`), and like srtrelay, it doesn't support SRT's encryption,
+    as Parker decided.
   - The named pipe is `\\.\pipe\srtrelay-sync-frontend` (2026-12-11), and
     it publishes only the time stamp. To each client that connects, the
     frontend writes one message, the MISP time in microseconds of the frame
@@ -534,6 +546,11 @@ decoder off unless said otherwise, and 60 s a run.
 
 - **Koala** (`regulad/Koala`): its virtual camera (above), and its WinUI 3
   tray on Reactor.
+- **ReStreamLocal** (`regulad/restreamlocal`, `src/restreamlocal/window.py`):
+  the window the frontend's configuration window follows. Numbered steps
+  at its top, its local address with buttons that copy it, a list of
+  remote hosts that `+` and `-` grow and shrink, a button that starts or
+  restarts them, and a line saying how many are running.
 - **srtrelay** (`regulad/srtrelay`): `misb.FromAccessUnit` in `misb/misb.go`
   reads the stamps, in Go, beside the relay's alignment code.
 - **Checking stamps:** FFmpeg's `trace_headers` bitstream filter
