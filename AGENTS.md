@@ -36,9 +36,12 @@ project.
     isn't asked for anything. What vMix does is learned from its help and
     from measuring it. vMix may be run for experiments freely.
   - New low-level code is Rust.
-  - ChronoTV's code isn't taken in unless something needs it. The interposer
-    reads the stamps as a consumer of ChronoTV's published contract (below),
-    not by linking `chronotv-core`.
+  - ChronoTV is a submodule, `third_party/chronotv`, for its receiving
+    crate, `chronotv-receive`, which takes a stream in through FFmpeg, reads
+    each frame's stamp, and hands out the frame that belongs to each frame of
+    the grid, with the stream's audio timed by the stamps, as Parker decided.
+    Its sample recordings are in Git LFS, which the interposer doesn't need:
+    `GIT_LFS_SKIP_SMUDGE=1` skips them as the submodule is checked out.
   - A UI, if the interposer has one, is WinUI 3 through `windows-rs`'s
     Reactor (`windows-reactor`), as Koala's tray is (Koala's `Cargo.toml`
     pins it and says why).
@@ -69,13 +72,10 @@ ChronoTV's AGENTS.md defines it; this file doesn't restate it.
   alignment points, counted from the PTP epoch. A frame off the grid is
   still nearest to one alignment time, so a receiver counts any stream's
   frames from its stamps alone. MXL's `mxlTimestampToIndex()`
-  (`dmf-mxl/mxl`, `lib/include/mxl/time.h`) is the oracle. As of
-  2026-12-09, this section and ChronoTV's Rust crates are only in Parker's
-  clone (`D:\repositories\ChronoTV`), not committed.
-- **Where a constant of the contract is needed here,** such as the offset
-  from MISP time to PTP time, cite the contract's section beside it. That's
-  the one place this project repeats a value defined elsewhere, because
-  Parker keeps ChronoTV's code out.
+  (`dmf-mxl/mxl`, `lib/include/mxl/time.h`) is the oracle.
+- **A constant of the contract,** such as the offset from MISP time to PTP
+  time, comes from ChronoTV's crates, through the submodule, and is never
+  restated here.
 - **How closely two publishers agree** is set by each machine's clock.
   ChronoTV's installer has Windows Time poll `time.cloudflare.com` every
   64 s; over internet NTP, a machine's offset is uncertain by up to half its
