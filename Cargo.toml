@@ -28,4 +28,4 @@ win-vcam = { git = "https://github.com/regulad/win-vcam-rs", rev = "ac2428f18797
 win-vcam-source = { git = "https://github.com/regulad/win-vcam-rs", rev = "ac2428f18797a8adb2c1c1c88baf3d0236ea5cff" }
 # win-vcam's own, so that the two unify.
 windows = "0.62.2"
-windows-core = "0.62.2"
+windows-core = "0.100.0"
