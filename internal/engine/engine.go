@@ -162,12 +162,13 @@ type Status struct {
 	Name string
 	// Connected is whether the source's call is up.
 	Connected bool
-	// Err is why the last call ended or failed, if it did.
+	// Err is why the last call ended or failed, or why srtrelay refused to publish it, if it
+	// did.
 	Err error
 	// State is srtrelay's state of the source's alignment, such as "aligned", "waiting",
 	// "no_stamps" or "dropped" (timesync/manager.go), empty while it isn't connected. A source
 	// srtrelay dropped stays "dropped", with the latency it was dropped at, while its caller
-	// calls again, until a call gets past waiting.
+	// publishes the call again or calls again, until the source gets past waiting.
 	State string
 	// Latency is from capture, by the source's time stamps, to its arrival here, if
 	// HasLatency. srtrelay drops a source whose latency is beyond the clock slide's length,

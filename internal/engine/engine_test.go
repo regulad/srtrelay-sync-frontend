@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,9 +37,10 @@ func freePort(t *testing.T) uint16 {
 }
 
 // serve listens on port and sends every caller whose stream ID is streamID the file at path,
-// over and over, until the test ends.
-func serve(t *testing.T, port uint16, streamID, path string) {
+// over and over, until the test ends. It counts the calls it accepted.
+func serve(t *testing.T, port uint16, streamID, path string) *atomic.Int32 {
 	t.Helper()
+	var calls atomic.Int32
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +64,7 @@ func serve(t *testing.T, port uint16, streamID, path string) {
 			if err != nil {
 				continue
 			}
+			calls.Add(1)
 			go func() {
 				defer conn.Close()
 				for {
@@ -75,6 +78,7 @@ func serve(t *testing.T, port uint16, streamID, path string) {
 			}()
 		}
 	}()
+	return &calls
 }
 
 // waitFor polls the engine's statuses until ok holds for the source at index, or fails the
@@ -99,7 +103,7 @@ func TestEngine(t *testing.T) {
 	// A stream without time stamps, which srtrelay passes straight through.
 	serve(t, untimed, "live/untimed", srtrelayFile(t, "mpegts/h264_long.ts"))
 	// A stream stamped long before now, which srtrelay drops as too late.
-	serve(t, timed, "live/timed", srtrelayFile(t, "testdata/h264_0604.ts"))
+	timedCalls := serve(t, timed, "live/timed", srtrelayFile(t, "testdata/h264_0604.ts"))
 
 	port := freePort(t)
 	e, err := Start(Config{
@@ -119,6 +123,24 @@ func TestEngine(t *testing.T) {
 	dropped := waitFor(t, e, 1, func(s Status) bool { return s.State == "dropped" })
 	if !dropped.HasLatency || dropped.Latency < time.Hour {
 		t.Errorf("dropped source's latency: %+v", dropped)
+	}
+	// srtrelay drops the timed stream each time it's published, and its caller publishes the
+	// same call again rather than calling again.
+	deadline := time.Now().Add(15 * time.Second)
+	for publishes := 0; publishes < 3; {
+		if time.Now().After(deadline) {
+			t.Fatalf("the dropped source was published %d times", publishes)
+		}
+		time.Sleep(50 * time.Millisecond)
+		e.callers[1].mu.Lock()
+		publishes = e.callers[1].publishes
+		e.callers[1].mu.Unlock()
+	}
+	if calls := timedCalls.Load(); calls != 1 {
+		t.Errorf("the dropped source was called %d times, want 1", calls)
+	}
+	if s := e.Statuses()[1]; !s.Connected || s.State != "dropped" {
+		t.Errorf("the dropped source after publishing again: %+v", s)
 	}
 
 	// A receiver plays the untimed stream from loopback, as vMix's input does.

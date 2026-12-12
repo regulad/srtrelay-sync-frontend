@@ -233,8 +233,16 @@ project.
 - **A source srtrelay drops keeps its delay on screen.** srtrelay forgets a
   stream's statistics once it drops it (`timesync/manager.go`), so each
   caller runs a `timesync.Tracker` of its own over the call's packets, as
-  srtrelay's publishing path does. A call that srtrelay ended without a
-  read error is one it dropped (`srt/server.go`, `publish`).
+  srtrelay's publishing path does. A publication that srtrelay ended without
+  a read error is one it dropped (`srt/server.go`, `publish`).
+- **A source srtrelay drops or refuses keeps its call.** The caller hands
+  srtrelay the same call again, and hangs up only when a read from it fails,
+  at Start/Restart, or as the frontend quits. srtrelay's `Server.Handle`
+  closes the connection it handled (`srt/server.go`), so the caller hands it
+  one whose `Close` does nothing. Until it publishes the call again, the
+  caller reads and discards it (`republishDelay`, or `redialDelay` after a
+  refusal), since srtrelay frees a dropped stream's name just after dropping
+  it (`relay/relay.go`, `Publish`).
 - **The clock slide goes back an hour at most** (`engine.MaxSlide`), as
   ChronoTV's does, as Parker decided. srtrelay holds every source's packets
   for the slide's length, so a slide that long takes gigabytes of memory.

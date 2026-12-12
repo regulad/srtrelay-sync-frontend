@@ -25,11 +25,17 @@ type Source struct {
 	StreamID string
 }
 
-// How long a caller waits before calling again, after a call fails or ends.
+// How long a caller waits before calling again, after a call fails or ends, and before
+// publishing a call again that srtrelay's server refused.
 const redialDelay = 2 * time.Second
 
-// errRefused is why a call ends when srtrelay's server refused to publish it before reading
-// from it: another publisher holds the name.
+// How long a caller reads a call that srtrelay dropped before publishing it again: long enough
+// for srtrelay to free the stream's name, which it does just after dropping the stream
+// (relay/relay.go, Publish).
+const republishDelay = 100 * time.Millisecond
+
+// errRefused is why srtrelay's server refused to publish a call before reading from it: another
+// publisher holds the name.
 var errRefused = errors.New("srtrelay refused to publish the stream: is its name taken?")
 
 type caller struct {
@@ -47,6 +53,8 @@ type caller struct {
 	// a latency of its own.
 	dropped    time.Duration
 	hasDropped bool
+	// publishes counts the times the caller has handed srtrelay a call, which the tests read.
+	publishes int
 }
 
 // run calls the source, hands the call to srtrelay as a publisher of the source's name, and
@@ -96,8 +104,9 @@ func dial(ctx context.Context, address string, config gosrt.Config) (gosrt.Conn,
 	}
 }
 
-// handle runs srtrelay's own publishing path on the call, alignment included, until the
-// call ends or ctx is done.
+// handle runs srtrelay's own publishing path on the call, alignment included, until a read
+// from the call fails or ctx is done. A call that srtrelay drops or refuses stays up, and is
+// published again.
 func (c *caller) handle(ctx context.Context, conn gosrt.Conn) {
 	callCtx, hangUp := context.WithCancel(ctx)
 	defer hangUp()
@@ -105,40 +114,94 @@ func (c *caller) handle(ctx context.Context, conn gosrt.Conn) {
 		<-callCtx.Done()
 		conn.Close()
 	}()
-	p := &publisher{Conn: conn, streamID: "publish/" + c.source.Name, tracker: timesync.NewTracker()}
+	call := &call{Conn: conn, tracker: timesync.NewTracker()}
 	c.mu.Lock()
-	c.connected, c.err, c.tracker = true, nil, p.tracker
+	c.connected, c.err, c.tracker = true, nil, call.tracker
 	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.connected, c.tracker = false, nil
+		c.mu.Unlock()
+	}()
 
-	c.server.Handle(callCtx, p)
+	for {
+		p := &publisher{call: call, streamID: "publish/" + c.source.Name}
+		c.mu.Lock()
+		c.err = nil
+		c.publishes++
+		c.mu.Unlock()
 
-	// srtrelay's publishing path ends on a read's error, or on its stream's refusal of a
-	// packet, which it gives only for a stream it dropped (srt/server.go, publish). So a call
-	// that ends after reads without an error, while ctx isn't done, is one srtrelay dropped,
-	// and a call that ends before any read is one it refused.
-	snapshot := p.tracker.Snapshot()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.connected, c.tracker = false, nil
-	switch {
-	case ctx.Err() != nil:
-	case !p.read:
-		c.err = errRefused
-	case p.readErr != nil:
-		c.err = p.readErr
-	case snapshot.Ready():
-		c.dropped, c.hasDropped = snapshot.Latency, true
+		c.server.Handle(callCtx, p)
+
+		// srtrelay's publishing path ends on a read's error, or on its stream's refusal of a
+		// packet, which it gives only for a stream it dropped (srt/server.go, publish). So a
+		// publication that ends after reads without an error, while ctx isn't done, is one
+		// srtrelay dropped, and one that ends before any read is one it refused.
+		if ctx.Err() != nil {
+			return
+		}
+		snapshot := call.tracker.Snapshot()
+		wait := republishDelay
+		c.mu.Lock()
+		switch {
+		case p.readErr != nil:
+			c.err = p.readErr
+			c.mu.Unlock()
+			return
+		case !p.read:
+			c.err, wait = errRefused, redialDelay
+		case snapshot.Ready():
+			c.dropped, c.hasDropped = snapshot.Latency, true
+		}
+		c.mu.Unlock()
+
+		if err := call.discard(wait); err != nil {
+			if ctx.Err() == nil {
+				c.mu.Lock()
+				c.err = err
+				c.mu.Unlock()
+			}
+			return
+		}
 	}
 }
 
-// publisher is a call to a source as srtrelay's server sees it. Server.Handle publishes or
-// plays by the connection's stream ID, so the call reports the local stream it publishes in
-// place of the stream ID it called the source with. Its reads feed the caller's tracker, at
-// their arrival, as srtrelay's publishing path times them.
-type publisher struct {
+// call is a call to a source. Its reads feed its tracker, at their arrival, as srtrelay's
+// publishing path times them.
+type call struct {
 	gosrt.Conn
+	tracker *timesync.Tracker
+}
+
+func (c *call) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.tracker.Write(b[:n], time.Now())
+	}
+	return n, err
+}
+
+// discard reads the call for d without publishing what it reads, so that srtrelay, once it
+// publishes the call again, times each packet by its arrival rather than by when a backlog of
+// them was read.
+func (c *call) discard(d time.Duration) error {
+	buf := make([]byte, gosrt.MAX_PAYLOAD_SIZE)
+	for deadline := time.Now().Add(d); time.Now().Before(deadline); {
+		if _, err := c.Read(buf); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// publisher is one publication of a call, as srtrelay's server sees it. Server.Handle publishes
+// or plays by the connection's stream ID, so the publisher reports the local stream it
+// publishes in place of the stream ID the source was called with. Server.Handle closes the
+// connection it handled (srt/server.go), so Close leaves the call up, for its caller to publish
+// again or hang up.
+type publisher struct {
+	*call
 	streamID string
-	tracker  *timesync.Tracker
 
 	// Only Server.Handle's goroutine reads these, and handle once that has returned.
 	read    bool
@@ -147,11 +210,10 @@ type publisher struct {
 
 func (p *publisher) StreamId() string { return p.streamID }
 
+func (p *publisher) Close() error { return nil }
+
 func (p *publisher) Read(b []byte) (int, error) {
-	n, err := p.Conn.Read(b)
-	if n > 0 {
-		p.tracker.Write(b[:n], time.Now())
-	}
+	n, err := p.call.Read(b)
 	p.read, p.readErr = true, err
 	return n, err
 }
