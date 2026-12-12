@@ -130,6 +130,15 @@ function Get-PlaybackSession([int] $ProcessId) {
     }
 }
 
+# Fails if the process plays to any device -WaitSeconds from now: for vMix
+# with both its outputs at None (a camera run), which then plays to no device
+# at all.
+function Assert-PlaysNowhere([int] $ProcessId, [int] $WaitSeconds = 3) {
+    Start-Sleep -Seconds $WaitSeconds
+    $playing = @(Get-PlaybackSession $ProcessId | Where-Object State -ne 'Expired' | ForEach-Object Device | Sort-Object -Unique)
+    if ($playing) { throw "process $ProcessId plays to $($playing -join ', '), though it should play to none" }
+}
+
 function Get-BeamdumpSpeaker {
     Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | Where-Object FriendlyName -like '*(beamdump)'
 }

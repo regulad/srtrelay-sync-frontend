@@ -32,6 +32,7 @@ try {
     Send-MouseClick $cog
     $dialog = Wait-VMixWindow $before 10 | Select-Object -First 1
     if (-not $dialog) { throw 'the cog opened nothing' }
+    Wait-Responsive $dialog
     Write-Log "settings: $(Format-Window $dialog)"
 
     # The format the session file set, for the log.

@@ -160,10 +160,7 @@ try {
     if ($Transport -eq 'Camera') {
         $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset -Setting (New-VMixAudioOutputSetting -MasterOutput None -Headphones None)
         $vmixStarted = $true
-        # With both outputs at None, vMix plays to no device at all.
-        Start-Sleep -Seconds 3
-        $playing = @(Get-PlaybackSession $vmix.Id | Where-Object State -ne 'Expired' | ForEach-Object Device | Sort-Object -Unique)
-        if ($playing) { throw "vMix plays to $($playing -join ', '), though both its outputs are None" }
+        Assert-PlaysNowhere $vmix.Id
     } else {
         $beamdump = Get-Beamdump
         $run.Beamdump = $beamdump.Version

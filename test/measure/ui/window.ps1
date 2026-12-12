@@ -117,6 +117,24 @@ function Wait-VMixWindow([IntPtr[]] $Before, [int] $Seconds) {
     $new
 }
 
+# Waits up to -Seconds for -Window's thread to answer a message (WM_NULL):
+# a window vMix has just opened, or a tab it has just switched to, can be busy
+# for longer than a sent message's 5 s. vMix's Add Input window was, with four
+# virtual cameras attached (vMix 30.0.0.38, 2026-12-11). Logs the wait if it
+# took a second or more.
+function Wait-Responsive([IntPtr] $Window, [int] $Seconds = 60) {
+    $started = Get-Date
+    while ($true) {
+        try { [void] [VMixWindow]::Send($Window, 0, 0, 0); break }
+        catch {
+            if (((Get-Date) - $started).TotalSeconds -gt $Seconds) { throw "$(Format-Window $Window) didn't answer within $Seconds s: $_" }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    $waited = ((Get-Date) - $started).TotalSeconds
+    if ($waited -ge 1) { Write-Log ('"{0}" answered after {1:0.0} s' -f [VMixWindow]::Text($Window), $waited) }
+}
+
 # Logs the text of each new window and of its controls, such as an error
 # message vMix showed.
 function Write-NewWindow([IntPtr[]] $Before) {

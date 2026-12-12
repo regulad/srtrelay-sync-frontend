@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-Measures how far apart vMix's Instant Replay records several SRT or OMT inputs' frames and audio.
+Measures how far apart vMix's Instant Replay records several SRT, OMT or camera inputs' frames and audio.
 
 .DESCRIPTION
 The Replay measurement of AGENTS.md's "Measuring vMix", from start to
-finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
+finish, of -Count inputs of one -Transport: SRT, the baseline, OMT, or
+Camera, the interposer's virtual cameras, which vcam.ps1 installs.
 
 1. In a temporary folder, it writes a preset of the inputs (SRT's listen,
    with the hardware decoder off, as Replay needs), and a Replay session
@@ -21,9 +22,12 @@ finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
    instant, at vMix's own frame rate, each with its own audio marks
    (audio-marks.ps1): send-srt.ps1, which calls SRT's inputs, or
    send-omt.ps1, which starts first, since the preset names OMT's sources
-   by their addresses.
+   by their addresses. A camera carries no audio: for Camera, send-vcam.ps1
+   starts first, since the preset names the cameras by their device paths,
+   and vMix plays both outputs to none, without beamdump, which the run
+   checks.
 3. It waits, up to -WarmupSeconds, for every input to show a frame number,
-   and turns every input's audio on (AudioOn).
+   and, except for Camera, turns every input's audio on (AudioOn).
 4. Through vMix's windows, from a helper on its desktop
    (ui/invoke-helper.ps1), it adds a Replay input on the session folder
    (ui/add-replay.ps1), and chooses the inputs as its cameras
@@ -36,10 +40,11 @@ finish, of -Count inputs of one -Transport: SRT, the baseline, or OMT.
    is the same moment to Replay. It reads the tiles (read-tiles.ps1) into
    frames.csv, prints the summary, and writes the run's settings to run.json,
    with beamdump's version, and the session file vMix wrote to replay2.xml.
-8. It reads the audio marks in each camera's file, pairs each with the
-   frame of that camera that shows its number, and prints how far each
-   camera's audio is from its video, and how far apart the cameras' audio
-   is (marks.csv).
+8. Except for Camera, it reads the audio marks in each camera's file,
+   pairs each with the frame of that camera that shows its number, and
+   prints how far each camera's audio is from its video, and how far apart
+   the cameras' audio is (marks.csv). For OMT and Camera, it prints what
+   the sender put between the inputs (read-sends.ps1).
 9. It removes the temporary folder, recordings and all.
 
 The session file: in an empty folder, Replay made a session that recorded
@@ -52,15 +57,18 @@ session file holding only the format, it recorded that (vMix 30.0.0.38,
 
 .EXAMPLE
 ./test/measure/measure-replay.ps1 -Transport OMT -OutputFolder E:\measure\replay-omt-1 -Seconds 60
+
+.EXAMPLE
+./test/measure/measure-replay.ps1 -Transport Camera -OutputFolder E:\measure\replay-camera-1 -Seconds 60
 #>
 [CmdletBinding()]
 param(
     # Where recorded.mkv, frames.csv, marks.csv, run.json, replay2.xml and
-    # ui.log go, and for OMT, the sender's log, send.log, and libomt's, in
-    # omt. Never vMix's storage folder, which Nextcloud syncs on Parker's
-    # machine.
+    # ui.log go, for OMT and Camera, the sender's log, send.log, and its
+    # sends, sends.csv, and for OMT, libomt's, in omt. Never vMix's storage
+    # folder, which Nextcloud syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
-    [ValidateSet('SRT', 'OMT')] [string] $Transport = 'SRT',
+    [ValidateSet('SRT', 'OMT', 'Camera')] [string] $Transport = 'SRT',
     # Replay's settings window offers six cameras; FFmpeg's xstack, which
     # tiles them, takes two or more.
     [ValidateRange(2, 6)] [int] $Count = 4,
@@ -127,15 +135,25 @@ try {
             $run.Sources = $omt.Addresses
             $run.IncreaseBuffer = [bool]$OmtIncreaseBuffer
             New-VMixOmtPreset -Path $preset -Address $omt.Addresses -IncreaseBuffer:$OmtIncreaseBuffer
+        } elseif ($Transport -eq 'Camera') {
+            $cameras = & (Join-Path $PSScriptRoot 'send-vcam.ps1') -Count $Count -Rate $rate -Log $senderLog -Sends (Join-Path $OutputFolder 'sends.csv')
+            $run.Sources = $cameras.Names
+            New-VMixCameraPreset -Path $preset -Camera $cameras.Paths -Rate $rate
         } else {
             New-VMixSrtPreset -Path $preset -Count $Count -BasePort $BasePort -LatencyMs $LatencyMs -Listen
         }
-        $beamdump = Get-Beamdump
-        $run.Beamdump = $beamdump.Version
-        $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset `
-            -Setting (New-VMixAudioOutputSetting -MasterOutput $beamdump.Speaker -Headphones None)
-        $vmixStarted = $true
-        Assert-PlaysOnlyToBeamdump $vmix.Id $beamdump.Speaker
+        if ($Transport -eq 'Camera') {
+            $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset -Setting (New-VMixAudioOutputSetting -MasterOutput None -Headphones None)
+            $vmixStarted = $true
+            Assert-PlaysNowhere $vmix.Id
+        } else {
+            $beamdump = Get-Beamdump
+            $run.Beamdump = $beamdump.Version
+            $vmix = & (Join-Path $PSScriptRoot 'start-vmix.ps1') -Preset $preset `
+                -Setting (New-VMixAudioOutputSetting -MasterOutput $beamdump.Speaker -Headphones None)
+            $vmixStarted = $true
+            Assert-PlaysOnlyToBeamdump $vmix.Id $beamdump.Speaker
+        }
         $state = Get-VMixState
         $run.VMix = "$($state.vmix.version) $($state.vmix.edition)"
         if ($Transport -eq 'SRT') {
@@ -146,8 +164,10 @@ try {
         }
 
         # Every input shows a frame number before Replay is added.
-        # The preset's inputs, numbered from 1 in its order.
-        $inputs = @(Get-VMixInput | Where-Object { [int] $_.number -le $Count -and $_.type -eq $Transport } | Sort-Object { [int] $_.number })
+        # The preset's inputs, numbered from 1 in its order. vMix's state
+        # calls a camera input Capture.
+        $type = if ($Transport -eq 'Camera') { 'Capture' } else { $Transport }
+        $inputs = @(Get-VMixInput | Where-Object { [int] $_.number -le $Count -and $_.type -eq $type } | Sort-Object { [int] $_.number })
         if ($inputs.Count -ne $Count) { throw "vMix has $($inputs.Count) of the preset's $Count inputs" }
         $run.Cameras = $inputs.title
         $deadline = (Get-Date).AddSeconds($WarmupSeconds)
@@ -170,7 +190,7 @@ try {
         } finally {
             Pop-Location
         }
-        foreach ($camera in $inputs) { Invoke-VMixFunction AudioOn @{ Input = $camera.key } }
+        if ($Transport -ne 'Camera') { foreach ($camera in $inputs) { Invoke-VMixFunction AudioOn @{ Input = $camera.key } } }
 
         $helper = Join-Path $PSScriptRoot 'ui\invoke-helper.ps1'
         & $helper -Script (Join-Path $PSScriptRoot 'ui\add-replay.ps1') -Log $log -Arguments @{ SessionFolder = $session }
@@ -189,6 +209,7 @@ try {
     } finally {
         if ($senderJob) { Stop-Job $senderJob -ErrorAction SilentlyContinue; Remove-Job $senderJob -Force -ErrorAction SilentlyContinue }
         if ($Transport -eq 'OMT') { & (Join-Path $PSScriptRoot 'send-omt.ps1') -Stop }
+        elseif ($Transport -eq 'Camera') { & (Join-Path $PSScriptRoot 'send-vcam.ps1') -Stop }
         else { & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort }
         if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') }
     }
@@ -211,21 +232,25 @@ try {
         -c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p $recorded
     if ($LASTEXITCODE -ne 0) { throw "FFmpeg exited with $LASTEXITCODE tiling the recordings" }
     # Each camera's audio marks, and where its video and audio start, in its
-    # file's timestamps.
+    # file's timestamps. A camera input carries no audio, so it has no marks.
     $cameraMarks = @(foreach ($file in $files) {
         $starts = @(& ffprobe -v error -show_entries stream=codec_type,start_time -of csv=p=0 $file)
         if ($LASTEXITCODE -ne 0) { throw "FFprobe couldn't read $file" }
-        $video, $audio = 'video', 'audio' | ForEach-Object { $type = $_; [double] ((@($starts) -like "$type,*")[0] -split ',')[1] }
-        @{ VideoStart = $video; AudioStart = $audio; Marks = @(Read-Mark $file) }
+        $start = @{}
+        foreach ($line in $starts) { $kind, $at = $line -split ','; if (-not $start.Contains($kind)) { $start[$kind] = $at } }
+        @{ VideoStart = [double] $start['video']; AudioStart = $start['audio']; Marks = $(if ($Transport -eq 'Camera') { @() } else { @(Read-Mark $file) }) }
     })
-    $run.CameraStarts = @($cameraMarks | ForEach-Object { "video $($_.VideoStart) s, audio $($_.AudioStart) s" })
+    $run.CameraStarts = @($cameraMarks | ForEach-Object { "video $($_.VideoStart) s, audio $(if ($_.AudioStart) { "$($_.AudioStart) s" } else { 'none' })" })
 } finally {
     Remove-VMixWorkFolder -Path $work
 }
 
 $frames = @(& (Join-Path $PSScriptRoot 'read-tiles.ps1') -Path $recorded -Columns $columns -Rows $rows -Summary)
-if ($frames.Count) {
-    $frames | Export-Csv -LiteralPath (Join-Path $OutputFolder 'frames.csv') -NoTypeInformation
+if ($frames.Count) { $frames | Export-Csv -LiteralPath (Join-Path $OutputFolder 'frames.csv') -NoTypeInformation }
+if ($Transport -eq 'Camera') {
+    # A camera carries no audio: only the video is measured.
+    if (-not $frames.Count) { Write-Warning 'No frame number could be read from the cameras'' recordings.' }
+} elseif ($frames.Count) {
     # recorded.mkv counts each camera's frames rather than timing them, in
     # whole milliseconds: frame i of a camera is i frame lengths after its
     # video's start.
@@ -243,11 +268,14 @@ if ($frames.Count) {
         Measure-MarkClock -Marks $cameraMarks[$i].Marks -Count $Count -Rate $rate -InputIndex $i -Origin $origin
     })
 }
-Write-MarkSummary -Rows $marks -Count $Count -Title 'Replay''s audio'
-$marks | Export-Csv -LiteralPath (Join-Path $OutputFolder 'marks.csv') -NoTypeInformation
-if ($Transport -eq 'OMT') {
-    # What the sender put between the sources while Replay recorded.
-    $from = ([datetime] $run.RecordingStarted - $omt.Started).TotalSeconds
+if ($Transport -ne 'Camera') {
+    Write-MarkSummary -Rows $marks -Count $Count -Title 'Replay''s audio'
+    $marks | Export-Csv -LiteralPath (Join-Path $OutputFolder 'marks.csv') -NoTypeInformation
+}
+if ($Transport -ne 'SRT') {
+    # What the sender put between the inputs while Replay recorded.
+    $sending = if ($Transport -eq 'OMT') { $omt } else { $cameras }
+    $from = ([datetime] $run.RecordingStarted - $sending.Started).TotalSeconds
     & (Join-Path $PSScriptRoot 'read-sends.ps1') -Path (Join-Path $OutputFolder 'sends.csv') -Rate $rate -From $from -To ($from + $Seconds)
 }
 $run | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputFolder 'run.json')

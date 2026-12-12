@@ -158,7 +158,7 @@ interposer's own way in isn't decided. Window capture was then dropped
 - **The scripts,** in `test/measure/`, each with its use in its help:
   `measure-output.ps1` measures vMix's output from start to finish, over
   SRT (the baseline), OMT or virtual cameras, and `measure-replay.ps1`
-  Replay, over SRT or OMT (`-Transport`). `send-srt.ps1` sends the numbered
+  Replay, over the same three (`-Transport`). `send-srt.ps1` sends the numbered
   frames to several SRT inputs, encoded once, from one FFmpeg,
   `send-omt.ps1` to several OMT sources, from `omt-send`, and
   `send-vcam.ps1` to several virtual cameras, from `vcam-send` (below).
@@ -205,12 +205,18 @@ interposer's own way in isn't decided. Window capture was then dropped
   code that the scripts dot-source. The files vMix rewrites in Parker's
   profile are `%APPDATA%\last.vmix`, its `user.config`, and the session
   files of his Replay sessions (`vmix-files.ps1` lists them, and says why).
+  <!-- LTeX: rules-=SCENT_SENT -->
 - **Its windows are worked from a helper on its desktop,** where a setting
   has no API: `ui/invoke-helper.ps1` starts a helper there and stops it
   however that ends, and the helper sends or posts window messages to vMix's
   controls. Input from outside can't reach a desktop that isn't shown, and
   `SwitchDesktop` would show it. `ui/window.ps1` says which messages vMix's
-  controls answered.
+  controls answered. A window vMix has just opened can stay busy past a sent
+  message's 5 s: with four virtual cameras attached, its Add Input window
+  was busy for up to 11 s after the helper switched to its Instant Replay
+  tab (vMix 30.0.0.38). So the helpers wait until a window answers
+  (`Wait-Responsive`), and post that tab's notification rather than send it.
+  <!-- LTeX: rules#=SCENT_SENT -->
 - **vMix's API** answers on port 8088, which is why one vMix runs at a time.
   `AddInput` can't add an SRT input, so a measurement's inputs come from the
   preset `start-vmix.ps1` opens. In a preset, an SRT input is the element
@@ -302,7 +308,8 @@ interposer's own way in isn't decided. Window capture was then dropped
     controller opens. Until they are, `ReplayStartRecording` answers
     `No Cameras have been configured`.
   - Each camera's file holds its audio beside its video, PCM (`pcm_dvd`) at
-    48 kHz in stereo, both starting at 0.1 s.
+    48 kHz in stereo, both starting at 0.1 s. A virtual camera's file holds
+    its video alone, from 0.1 s too (2026-12-11).
   - The settings window says the session `was created in an older version
     of vMix`, whether its folder was empty or held that file.
 - **The sender's rate matches vMix's,** so that only the two clocks' drift
@@ -427,6 +434,22 @@ decoder off unless said otherwise, and 60 s a run.
   35 and OMT's 1 to 298. A camera carries no audio, so its audio would
   need a path of its own (Measuring vMix, above). No bugcheck came during
   the camera runs.
+- **Replay didn't keep the virtual cameras' frames together, as vMix's
+  output did.** In four 60 s runs of `measure-replay.ps1 -Transport Camera`
+  (2026-12-11), video alone, `vcam-send`'s writes of each frame to the four
+  cameras ended 0.0 to 0.8 ms apart at the median and 14.0 to 59.5 ms at
+  most, more than a frame apart in 0 to 8 frames a run, so the spread is
+  vMix's. The cameras' files were together in 0.1 to 10.7% of frames, and
+  within a frame of each other in 4.1 to 36.9%. The spread's median was 2 to
+  5 frames, and it reached 7, 14, 16 and 45 frames. Each file repeated a
+  frame 106 to 320 times a run and skipped 24 to 206 times, each camera's on
+  its own, where the output's tiles repeated 3 to 20 times. The spread
+  didn't grow: in every run, the four files' first and last frames carried
+  the same number, and the cameras came apart and back together in
+  between. Replay's recordings of SRT inputs, by contrast, held one offset
+  throughout (above). Why isn't known: whether vMix's output of the same
+  cameras also comes apart while Replay records them wasn't measured.
+  No bugcheck came during these runs either.
 - **Replay's playback of several cameras together isn't measured:** Parker
   dropped it (2026-12-09), when Replay's recordings had been in step. What
   was tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at

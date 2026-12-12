@@ -21,6 +21,8 @@ try {
     Send-MouseClick (Find-Control $main 'Add Input')
     $dialog = Wait-VMixWindow $before 15 | Where-Object { [VMixWindow]::Text($_) -eq 'Input Select' } | Select-Object -First 1
     if (-not $dialog) { throw 'the Add Input window (Input Select) did not open' }
+    Wait-Responsive $dialog
+    Write-Log 'Add Input open'
 
     # The input types, a list box on the window's left.
     $list = [VMixWindow]::Descendants($dialog) | Where-Object { [VMixWindow]::Class($_) -match 'LISTBOX' } | Select-Object -First 1
@@ -28,8 +30,13 @@ try {
     $index = [array]::IndexOf([string[]] $types, 'Instant Replay')
     if ($index -lt 0) { throw "no Instant Replay among the input types: $($types -join ' | ')" }
     [void] [VMixWindow]::Send($list, $LB_SETCURSEL, $index, 0)
-    Send-Notification $list $LBN_SELCHANGE
+    # Posted: the tab opens the proposed session, and with four virtual
+    # cameras attached, handling the notification took longer than a sent
+    # message's 5 s (vMix 30.0.0.38, 2026-12-11).
+    Send-Notification $list $LBN_SELCHANGE -Post
     Start-Sleep -Milliseconds 1500
+    Wait-Responsive $dialog
+    Write-Log 'Instant Replay tab'
 
     # The session folder: an editable combo box, whose text OK reads.
     $folder = Find-ComboRightOf $dialog (Find-Control $dialog 'Session Folder' 'STATIC')
