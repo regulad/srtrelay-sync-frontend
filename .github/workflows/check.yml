@@ -1,15 +1,21 @@
 # Checks every pull request, Dependabot's among them, and every push to
-# master, as ChronoTV's and beamdump's check.yml do: the pre-commit hooks a
-# commit runs (.pre-commit-config.yaml), over the whole tree, and the build
-# and tests of the Cargo workspace (Cargo.toml), the measurement tooling's
-# senders. Its crates link the FFmpeg and libomt that tools/ffmpeg.ps1 and
-# tools/libomt.ps1 fetch, each checked by its SHA-256.
+# master, as ChronoTV's and beamdump's check.yml do:
+#   * the pre-commit hooks a commit runs (.pre-commit-config.yaml), over the
+#     whole tree;
+#   * the build and tests of the Cargo workspace (Cargo.toml), the
+#     measurement tooling's senders, whose crates link the FFmpeg and libomt
+#     that tools/ffmpeg.ps1 and tools/libomt.ps1 fetch, each checked by its
+#     SHA-256;
+#   * the frontend's Go module (go.mod): its formatting, that README.md's
+#     icon is what `go generate` writes, `go vet`, its tests, and its build
+#     at the x86-64-v3 level.
 #
 # On x64 alone: the project targets Windows 11 on x64 (AGENTS.md, "Scope"),
 # and the two scripts fetch x64 builds.
 #
-# What the job downloads or builds outside this repository is cached, and
-# only a push to master saves the caches: pull requests read them.
+# What the jobs download or build outside this repository is cached. Only a
+# push to master saves the caches this file saves itself: pull requests read
+# them. setup-go saves Go's module and build caches whenever it misses.
 name: Check
 
 on:
@@ -97,3 +103,36 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Tests
         run: cargo test --workspace --locked
+
+  go:
+    name: Frontend
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      GOAMD64: v3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Go of go.mod, and Go's module and build caches, keyed on go.sum.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Formatting
+        run: |
+          $unformatted = gofmt -l cmd internal
+          if ($unformatted) { $unformatted; exit 1 }
+      # The icons, and the manifest walk needs, which go-winres builds in
+      # (cmd/srtrelay-sync-frontend/main.go).
+      - name: Resources
+        run: go generate ./...
+      # README.md's icon is committed, so it has to be what go generate writes.
+      - name: Generated files are current
+        run: git diff --exit-code
+      - name: Vet
+        run: go vet ./...
+      - name: Tests
+        run: go test ./...
+      - name: Build
+        run: go build -ldflags "-H windowsgui" -o srtrelay-sync-frontend.exe ./cmd/srtrelay-sync-frontend

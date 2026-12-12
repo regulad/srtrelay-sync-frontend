@@ -1,4 +1,4 @@
-# srtrelay-sync-frontend
+# <img src="cmd/srtrelay-sync-frontend/icons/app.svg" alt="" height="32"> srtrelay-sync-frontend
 
 Relays the SRT streams of several OBS machines running
 [ChronoTV](https://github.com/regulad/ChronoTV) to vMix, lined up by the time
@@ -13,6 +13,40 @@ the same instant. Other programs on the machine can read that time from it.
 
 > Consider [OBS](https://obsproject.com/) with
 > [ChronoTV](https://github.com/regulad/ChronoTV) for new productions.
+
+## Using it
+
+srtrelay-sync-frontend runs in the tray: click its icon to open its window.
+
+1. Set the clock slide, how far behind real time vMix gets the frames, as
+   in ChronoTV: `-2.0 s` hands vMix each frame two seconds after it was
+   rendered. It has to be further back than every source's delay.
+2. Add each source as you would add it to vMix: its Hostname, Port and
+   Stream ID, under a name of your choosing.
+3. Press Start/Restart. Each source then shows its delay, as
+   `aligned: delay of -1.6 s`.
+4. In vMix, add each source with Add Input, Stream / SRT: Stream Type
+   `SRT (Caller)`, Hostname `127.0.0.1`, Port `1337`, Latency `120`, and
+   the Stream ID its Copy vMix Stream ID button copies. Turn off Use
+   Hardware Decoder for an input that Instant Replay records.
+
+Closing the window leaves it running in the tray.
+
+A client of the named pipe `\\.\pipe\srtrelay-sync-frontend` stays
+connected, and reads 60 lines a second: this computer's time and the clock
+slide, as ChronoTV's status bar writes them, as
+`2026-12-12 05:04:48.942Z-2s`. That's when the frames it is handing vMix
+were rendered: 2 s before 05:04:48.942. A client that stops reading for a
+second is disconnected.
+
+## Building
+
+With the Go that `go.mod` names:
+
+```powershell
+go generate ./...
+go build -ldflags "-H windowsgui" ./cmd/srtrelay-sync-frontend
+```
 
 ## SRT
 
@@ -30,3 +64,10 @@ Anthropic's Claude Code using the model Claude Opus 5.5 was used to accelerate t
 All original work in this repository is licensed under the GNU Affero
 General Public License, version 3 or (at your option) any later version; see
 [LICENSE.md](./LICENSE.md).
+
+The icon is Font Awesome Free 7.3.1's
+[`arrow-down-up-lock`](https://fontawesome.com/icons/arrow-down-up-lock),
+copyright 2026 Fonticons, Inc., under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+srtrelay-sync-frontend draws it in colors of its own, and frames the copy at
+the top of this page to the whole of its path.

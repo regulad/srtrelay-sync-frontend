@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Written by `go generate`, from Font Awesome's icon beside it.
+cmd/srtrelay-sync-frontend/icons/app.svg linguist-generated

@@ -1,6 +1,7 @@
 # Dependabot keeps the project's dependencies current, weekly, as ChronoTV's
 # does:
 #   * the Rust crates of the measurement tooling (Cargo.toml, Cargo.lock);
+#   * the frontend's Go modules (go.mod, go.sum);
 #   * the GitHub Actions in .github/workflows/;
 #   * the pre-commit hooks' revisions (.pre-commit-config.yaml).
 #
@@ -38,6 +39,27 @@ updates:
       # whose GUIDs don't match.
       - dependency-name: windows
       - dependency-name: windows-core
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      gomod:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # srtrelay comes from Parker's fork, at the commit go.mod's replace
+      # directive names (AGENTS.md, "Parker's decisions"): upstream's
+      # versions of it would change nothing.
+      - dependency-name: github.com/voc/srtrelay
 
   - package-ecosystem: github-actions
     directory: /

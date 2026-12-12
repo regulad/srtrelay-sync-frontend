@@ -7,6 +7,10 @@
 # Recordings of vMix's output, which the measurements make and read back.
 *.mp4
 *.ts
+# The frontend's resources, which `go generate` makes from
+# cmd/srtrelay-sync-frontend/winres/winres.json, and the icons it names.
+/cmd/srtrelay-sync-frontend/rsrc_windows_*.syso
+/cmd/srtrelay-sync-frontend/winres/*.ico
 # FFmpeg and libomt, as tools/ffmpeg.ps1 and tools/libomt.ps1 fetch them.
 /third_party/ffmpeg/
 /third_party/libomt/

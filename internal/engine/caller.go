@@ -1,0 +1,177 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+
+	gosrt "github.com/datarhei/gosrt"
+	"github.com/voc/srtrelay/srt"
+	"github.com/voc/srtrelay/timesync"
+)
+
+// Source is a stream to call, in the fields of vMix's SRT input (AGENTS.md, "Parker's
+// decisions").
+type Source struct {
+	// Name is the stream's name on loopback, which receivers play as play/<Name>.
+	Name     string
+	Hostname string
+	Port     uint16
+	StreamID string
+}
+
+// How long a caller waits before calling again, after a call fails or ends.
+const redialDelay = 2 * time.Second
+
+// errRefused is why a call ends when srtrelay's server refused to publish it before reading
+// from it: another publisher holds the name.
+var errRefused = errors.New("srtrelay refused to publish the stream: is its name taken?")
+
+type caller struct {
+	source Source
+	server *srt.Server
+
+	mu        sync.Mutex
+	connected bool
+	err       error
+	// tracker follows the current call's time stamps, as srtrelay's own tracker of the
+	// stream does, so that the call's latency is known after srtrelay drops the stream and
+	// forgets its own (timesync/manager.go).
+	tracker *timesync.Tracker
+	// dropped is the latency of the last call srtrelay dropped, kept until a later call has
+	// a latency of its own.
+	dropped    time.Duration
+	hasDropped bool
+}
+
+// run calls the source, hands the call to srtrelay as a publisher of the source's name, and
+// calls again whenever the call fails or ends, until ctx is done.
+func (c *caller) run(ctx context.Context) {
+	address := net.JoinHostPort(c.source.Hostname, strconv.Itoa(int(c.source.Port)))
+	for {
+		config := gosrt.DefaultConfig()
+		config.StreamId = c.source.StreamID
+		conn, err := dial(ctx, address, config)
+		if err == nil {
+			c.handle(ctx, conn)
+		} else if ctx.Err() == nil {
+			c.mu.Lock()
+			c.err = err
+			c.mu.Unlock()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(redialDelay):
+		}
+	}
+}
+
+// dial calls address, giving up when ctx is done.
+func dial(ctx context.Context, address string, config gosrt.Config) (gosrt.Conn, error) {
+	type result struct {
+		conn gosrt.Conn
+		err  error
+	}
+	results := make(chan result, 1)
+	go func() {
+		conn, err := gosrt.Dial("srt", address, config)
+		results <- result{conn, err}
+	}()
+	select {
+	case r := <-results:
+		return r.conn, r.err
+	case <-ctx.Done():
+		go func() {
+			if r := <-results; r.conn != nil {
+				r.conn.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
+// handle runs srtrelay's own publishing path on the call, alignment included, until the
+// call ends or ctx is done.
+func (c *caller) handle(ctx context.Context, conn gosrt.Conn) {
+	callCtx, hangUp := context.WithCancel(ctx)
+	defer hangUp()
+	go func() {
+		<-callCtx.Done()
+		conn.Close()
+	}()
+	p := &publisher{Conn: conn, streamID: "publish/" + c.source.Name, tracker: timesync.NewTracker()}
+	c.mu.Lock()
+	c.connected, c.err, c.tracker = true, nil, p.tracker
+	c.mu.Unlock()
+
+	c.server.Handle(callCtx, p)
+
+	// srtrelay's publishing path ends on a read's error, or on its stream's refusal of a
+	// packet, which it gives only for a stream it dropped (srt/server.go, publish). So a call
+	// that ends after reads without an error, while ctx isn't done, is one srtrelay dropped,
+	// and a call that ends before any read is one it refused.
+	snapshot := p.tracker.Snapshot()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.connected, c.tracker = false, nil
+	switch {
+	case ctx.Err() != nil:
+	case !p.read:
+		c.err = errRefused
+	case p.readErr != nil:
+		c.err = p.readErr
+	case snapshot.Ready():
+		c.dropped, c.hasDropped = snapshot.Latency, true
+	}
+}
+
+// publisher is a call to a source as srtrelay's server sees it. Server.Handle publishes or
+// plays by the connection's stream ID, so the call reports the local stream it publishes in
+// place of the stream ID it called the source with. Its reads feed the caller's tracker, at
+// their arrival, as srtrelay's publishing path times them.
+type publisher struct {
+	gosrt.Conn
+	streamID string
+	tracker  *timesync.Tracker
+
+	// Only Server.Handle's goroutine reads these, and handle once that has returned.
+	read    bool
+	readErr error
+}
+
+func (p *publisher) StreamId() string { return p.streamID }
+
+func (p *publisher) Read(b []byte) (int, error) {
+	n, err := p.Conn.Read(b)
+	if n > 0 {
+		p.tracker.Write(b[:n], time.Now())
+	}
+	p.read, p.readErr = true, err
+	return n, err
+}
+
+// status reports the source, given srtrelay's statistics of its stream, if it has any.
+func (c *caller) status(st *timesync.StreamStatistics) Status {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := Status{Name: c.source.Name, Connected: c.connected, Err: c.err}
+	if c.connected && st != nil {
+		s.State = st.State
+		if snapshot := c.tracker.Snapshot(); snapshot.Ready() {
+			s.Latency, s.HasLatency = snapshot.Latency, true
+		}
+		// srtrelay drops a late stream as it leaves waiting, so a call still waiting may be
+		// dropped as the last one was.
+		if st.State != "waiting" {
+			c.hasDropped = false
+		}
+	}
+	if c.hasDropped {
+		s.State, s.Latency, s.HasLatency = "dropped", c.dropped, true
+	}
+	return s
+}

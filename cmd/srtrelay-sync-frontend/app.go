@@ -1,0 +1,480 @@
+package main
+
+import (
+	"fmt"
+	"log/slog"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/regulad/srtrelay-sync-frontend/internal/engine"
+	"github.com/regulad/srtrelay-sync-frontend/internal/pipe"
+	"github.com/regulad/srtrelay-sync-frontend/internal/settings"
+	"github.com/tailscale/walk"
+	. "github.com/tailscale/walk/declarative"
+	"github.com/tailscale/win"
+	"golang.org/x/sys/windows"
+)
+
+const title = "srtrelay-sync-frontend"
+
+// How often the window and the tray show the sources' statuses again.
+const refreshInterval = 500 * time.Millisecond
+
+type app struct {
+	mw          *walk.MainWindow
+	tray        *walk.NotifyIcon
+	icons       map[health]*walk.Icon
+	slideEdit   *walk.NumberEdit
+	holder      *walk.Composite
+	sourcesBox  *walk.Composite
+	rows        []*row
+	statusLabel *walk.Label
+
+	// Only the UI thread touches these.
+	shown    health
+	late     map[string]bool
+	startErr error
+
+	// mu guards what the pipe's goroutine reads too.
+	mu     sync.Mutex
+	engine *engine.Engine
+	slide  time.Duration
+}
+
+// row is a source's line in the window.
+type row struct {
+	name, hostname, streamID *walk.LineEdit
+	port                     *walk.NumberEdit
+	status                   *walk.TextLabel
+}
+
+func runApp(show, quit windows.Handle) error {
+	s, err := settings.Load()
+	if err != nil {
+		slog.Warn("couldn't read the settings, starting from the defaults", "error", err)
+	}
+	ln, err := pipe.Listen()
+	if err != nil {
+		return fmt.Errorf("another program holds %s, so this one can't start: %w", pipe.Path, err)
+	}
+	defer ln.Close()
+
+	application, err := walk.InitApp()
+	if err != nil {
+		return err
+	}
+	a := &app{slide: s.Slide(), late: map[string]bool{}}
+	if err := a.createIcons(); err != nil {
+		return err
+	}
+	if err := a.createWindow(s); err != nil {
+		return err
+	}
+	defer a.mw.Dispose()
+	if err := a.createTray(); err != nil {
+		return err
+	}
+	defer a.tray.Dispose()
+
+	go func() {
+		if err := pipe.Serve(ln, a.currentSlide); err != nil {
+			slog.Error("the named pipe stopped", "error", err)
+		}
+	}()
+	go a.watch(show, quit)
+	ticker := time.NewTicker(refreshInterval)
+	defer ticker.Stop()
+	go func() {
+		for range ticker.C {
+			a.mw.Synchronize(a.refresh)
+		}
+	}()
+
+	if len(s.Sources) > 0 {
+		a.start(s)
+	} else {
+		a.showWindow()
+	}
+	application.Run()
+	a.stop()
+	return nil
+}
+
+// currentSlide is the clock slide the sources run at, or were last started with, which the pipe
+// writes.
+func (a *app) currentSlide() time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.slide
+}
+
+// watch waits on the named events that a copy started later signals.
+func (a *app) watch(show, quit windows.Handle) {
+	for {
+		r, err := windows.WaitForMultipleObjects([]windows.Handle{show, quit}, false, windows.INFINITE)
+		if err != nil {
+			slog.Error("waiting on the named events", "error", err)
+			return
+		}
+		switch r {
+		case windows.WAIT_OBJECT_0:
+			a.mw.Synchronize(a.showWindow)
+		case windows.WAIT_OBJECT_0 + 1:
+			a.mw.Synchronize(func() { walk.App().Exit(0) })
+			return
+		}
+	}
+}
+
+func (a *app) showWindow() {
+	a.mw.Show()
+	a.mw.BringToTop()
+}
+
+func (a *app) createWindow(s settings.Settings) error {
+	vmixField := func(name, value string) []Widget {
+		return []Widget{
+			Label{Text: name},
+			LineEdit{Text: value, ReadOnly: true, MinSize: Size{Width: 160}, MaxSize: Size{Width: 160}},
+			PushButton{Text: "Copy", OnClicked: func() { copyText(value) }},
+			HSpacer{},
+		}
+	}
+	vmix := []Widget{
+		Label{Text: "Stream Type"}, Label{Text: "SRT (Caller)", ColumnSpan: 3},
+	}
+	vmix = append(vmix, vmixField("Hostname", "127.0.0.1")...)
+	vmix = append(vmix, vmixField("Port", strconv.Itoa(engine.Port))...)
+	vmix = append(vmix, vmixField("Latency", strconv.Itoa(engine.LatencyMs))...)
+	vmix = append(vmix,
+		Label{Text: "Stream ID"}, Label{Text: "the source's own: its Copy vMix Stream ID button copies it", ColumnSpan: 3},
+		Label{Text: "Use Hardware Decoder"}, Label{Text: "off, where Instant Replay records the input", ColumnSpan: 3},
+	)
+
+	err := MainWindow{
+		AssignTo: &a.mw,
+		Title:    title,
+		Icon:     a.icons[stopped],
+		MinSize:  Size{Width: 760, Height: 600},
+		Size:     Size{Width: 900, Height: 760},
+		Visible:  false,
+		Layout:   VBox{},
+		Children: []Widget{
+			// A TextLabel, which walk sizes by its text's height at its width: a Label of several
+			// lines is sized too short, and clipped.
+			TextLabel{Text: title + " calls your SRT sources, lines up their frames by when each was rendered, " +
+				"and hands them to vMix together.\n\n" +
+				"1. Set the clock slide, how far behind real time vMix gets the frames.\n" +
+				"2. Add each source as you'd add it to vMix: its Hostname, Port and Stream ID.\n" +
+				"3. Press Start/Restart.\n" +
+				"4. In vMix, add an SRT input for each source, as the box at the bottom says.\n\n" +
+				"A source whose delay is beyond the clock slide is late: slide the clock further back."},
+			Composite{
+				Layout: HBox{MarginsZero: true},
+				Children: []Widget{
+					Label{Text: "Clock slide"},
+					NumberEdit{
+						AssignTo:  &a.slideEdit,
+						Decimals:  1,
+						Increment: 0.1,
+						MinValue:  engine.MaxSlide.Seconds(),
+						MaxValue:  -0.1,
+						Value:     s.Slide().Seconds(),
+						Suffix:    " s",
+						MinSize:   Size{Width: 110},
+						MaxSize:   Size{Width: 110},
+					},
+					HSpacer{},
+				},
+			},
+			Composite{
+				Layout: HBox{MarginsZero: true},
+				Children: []Widget{
+					Label{Text: "Sources"},
+					HSpacer{},
+					PushButton{Text: "+", MaxSize: Size{Width: 32}, OnClicked: a.addRow},
+					PushButton{Text: "-", MaxSize: Size{Width: 32}, OnClicked: a.removeRow},
+				},
+			},
+			ScrollView{
+				HorizontalFixed: true,
+				Layout:          VBox{MarginsZero: true},
+				Children: []Widget{
+					Composite{AssignTo: &a.holder, Layout: VBox{MarginsZero: true, Alignment: AlignHNearVNear}},
+					VSpacer{},
+				},
+			},
+			Composite{
+				Layout: HBox{MarginsZero: true},
+				Children: []Widget{
+					PushButton{Text: "Start/Restart", OnClicked: a.restart},
+					Label{AssignTo: &a.statusLabel, Text: "Not running"},
+					HSpacer{},
+				},
+			},
+			GroupBox{
+				Title:    "In vMix, for each source: Add Input, Stream / SRT",
+				Layout:   Grid{Columns: 4},
+				Children: vmix,
+			},
+			Composite{
+				Layout: HBox{MarginsZero: true},
+				Children: []Widget{
+					Label{Text: "Built with OSS <3 by"},
+					LinkLabel{
+						Text:            `<a href="https://t.regulad.xyz">regulad</a>`,
+						OnLinkActivated: func(link *walk.LinkLabelLink) { openURL(link.URL()) },
+					},
+					HSpacer{},
+					// CC BY 4.0's attribution, which README.md gives in full.
+					LinkLabel{
+						Text: `Icon: <a href="https://fontawesome.com/icons/arrow-down-up-lock">Font Awesome</a>, ` +
+							`<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>`,
+						OnLinkActivated: func(link *walk.LinkLabelLink) { openURL(link.URL()) },
+					},
+				},
+			},
+		},
+	}.Create()
+	if err != nil {
+		return err
+	}
+	// walk shows a MainWindow's toolbar, though it has no buttons, over the top of the window's
+	// controls, and moves between controls with Tab only in its dialogs. This is a workaround
+	// for https://github.com/tailscale/walk/issues/134.
+	// The window isn't shown yet, so walk's SetVisible, which compares with IsWindowVisible,
+	// wouldn't hide the toolbar.
+	win.ShowWindow(a.mw.ToolBar().Handle(), win.SW_HIDE)
+	walk.App().AddPreTranslateHandlerForHWND(a.mw.Handle(), dialogNavigation(a.mw.Handle()))
+	// Closing the window hides it: the frontend keeps running in the tray.
+	a.mw.SetExitOnClose(false)
+	a.mw.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
+		*canceled = true
+		a.mw.Hide()
+	})
+	return a.buildRows(s.Sources)
+}
+
+// dialogNavigation gives a window a dialog's keyboard navigation: Tab, the arrow keys and
+// mnemonics move between its controls.
+type dialogNavigation win.HWND
+
+func (d dialogNavigation) OnPreTranslate(msg *win.MSG) bool {
+	return win.IsDialogMessage(win.HWND(d), msg)
+}
+
+// stackInOrder puts each container's controls in z-order as walk made them, which is the order
+// Tab moves through them in: walk stacks them the other way around.
+func stackInOrder(c walk.Container) {
+	children := c.Children()
+	for i := range children.Len() {
+		child := children.At(i)
+		win.SetWindowPos(child.Handle(), win.HWND_BOTTOM, 0, 0, 0, 0,
+			win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE)
+		if inner, ok := child.(walk.Container); ok {
+			stackInOrder(inner)
+		}
+	}
+}
+
+// buildRows makes a row for each source, replacing the rows there are.
+func (a *app) buildRows(sources []settings.Source) error {
+	if a.sourcesBox != nil {
+		a.sourcesBox.Dispose()
+	}
+	a.rows = nil
+	children := []Widget{
+		Label{Text: "Name"}, Label{Text: "Hostname"}, Label{Text: "Port"}, Label{Text: "Stream ID"}, Label{},
+	}
+	for _, source := range sources {
+		r := &row{}
+		a.rows = append(a.rows, r)
+		children = append(children,
+			LineEdit{AssignTo: &r.name, Text: source.Name, CueBanner: "cam1", MinSize: Size{Width: 120}},
+			LineEdit{AssignTo: &r.hostname, Text: source.Hostname, CueBanner: "relay.example.com",
+				MinSize: Size{Width: 240}},
+			NumberEdit{AssignTo: &r.port, Decimals: 0, MinValue: 0, MaxValue: 65535, Value: float64(source.Port),
+				MinSize: Size{Width: 80}, MaxSize: Size{Width: 80}},
+			LineEdit{AssignTo: &r.streamID, Text: source.StreamID, CueBanner: "play/cam1", MinSize: Size{Width: 180}},
+			PushButton{Text: "Copy vMix Stream ID", OnClicked: func() { copyText("play/" + r.name.Text()) }},
+			// A TextLabel, which takes the width of its columns: a Label here keeps the width of
+			// its first text, and clips a longer one.
+			TextLabel{AssignTo: &r.status, ColumnSpan: 5},
+		)
+	}
+	err := Composite{
+		AssignTo: &a.sourcesBox,
+		Layout:   Grid{Columns: 5, MarginsZero: true, Alignment: AlignHNearVNear},
+		Children: children,
+	}.Create(NewBuilder(a.holder))
+	if err != nil {
+		return err
+	}
+	stackInOrder(a.mw)
+	return nil
+}
+
+// edited is the settings as the window shows them.
+func (a *app) edited() settings.Settings {
+	s := settings.Settings{ClockSlide: a.slideEdit.Value()}
+	for _, r := range a.rows {
+		s.Sources = append(s.Sources, settings.Source{
+			Name:     r.name.Text(),
+			Hostname: r.hostname.Text(),
+			Port:     uint16(r.port.Value()),
+			StreamID: r.streamID.Text(),
+		})
+	}
+	return s
+}
+
+func (a *app) addRow() {
+	s := a.edited()
+	s.Sources = append(s.Sources, settings.Source{})
+	if err := a.buildRows(s.Sources); err != nil {
+		slog.Error("adding a source's row", "error", err)
+	}
+}
+
+func (a *app) removeRow() {
+	s := a.edited()
+	if len(s.Sources) == 0 {
+		return
+	}
+	s.Sources = s.Sources[:len(s.Sources)-1]
+	if err := a.buildRows(s.Sources); err != nil {
+		slog.Error("removing a source's row", "error", err)
+	}
+}
+
+// restart saves the settings as the window shows them, and runs the sources again.
+func (a *app) restart() {
+	s := a.edited()
+	if err := engine.Validate(s.Config()); err != nil {
+		walk.MsgBox(a.mw, title, err.Error(), walk.MsgBoxIconWarning)
+		return
+	}
+	if err := settings.Save(s); err != nil {
+		walk.MsgBox(a.mw, title, "Couldn't save the settings: "+err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	a.start(s)
+}
+
+// start runs the sources, after stopping those that run.
+func (a *app) start(s settings.Settings) {
+	a.stop()
+	clear(a.late)
+	e, err := engine.Start(s.Config())
+	a.mu.Lock()
+	a.engine, a.slide = e, s.Slide()
+	a.mu.Unlock()
+	a.startErr = err
+	if err != nil {
+		slog.Error("starting", "error", err)
+		a.tray.ShowError(title, "Couldn't start: "+err.Error())
+		a.showWindow()
+	} else {
+		slog.Info("started", "sources", len(s.Sources), "slide", s.Slide())
+	}
+	a.refresh()
+}
+
+func (a *app) stop() {
+	a.mu.Lock()
+	e := a.engine
+	a.engine = nil
+	a.mu.Unlock()
+	if e != nil {
+		e.Stop()
+	}
+}
+
+// refresh shows every source's status, in the window and the tray.
+func (a *app) refresh() {
+	a.mu.Lock()
+	e, slide := a.engine, a.slide
+	a.mu.Unlock()
+	if e == nil {
+		for _, r := range a.rows {
+			r.status.SetText("")
+		}
+		if a.startErr != nil {
+			a.statusLabel.SetText("Couldn't start: " + a.startErr.Error())
+			a.setHealth(failing, "couldn't start")
+		} else {
+			a.statusLabel.SetText("Not running")
+			a.setHealth(stopped, "not running")
+		}
+		return
+	}
+	statuses := e.Statuses()
+	byName := map[string]engine.Status{}
+	for _, s := range statuses {
+		byName[s.Name] = s
+		late := s.State == "dropped"
+		if late && !a.late[s.Name] {
+			a.tray.ShowWarning(title, fmt.Sprintf("%s: %s. The clock slide is %s.", s.Name, describe(s), seconds(slide)))
+		}
+		a.late[s.Name] = late
+	}
+	for _, r := range a.rows {
+		if s, ok := byName[r.name.Text()]; ok {
+			r.status.SetText(describe(s))
+		} else {
+			r.status.SetText("not running: press Start/Restart")
+		}
+	}
+	line, h := summarize(statuses)
+	a.statusLabel.SetText(line)
+	a.setHealth(h, line)
+}
+
+func (a *app) setHealth(h health, line string) {
+	a.tray.SetToolTip(title + ": " + line)
+	if h == a.shown {
+		return
+	}
+	a.shown = h
+	a.mw.SetIcon(a.icons[h])
+	a.tray.SetIcon(a.icons[h])
+}
+
+func (a *app) createTray() error {
+	tray, err := walk.NewNotifyIcon()
+	if err != nil {
+		return err
+	}
+	a.tray = tray
+	tray.SetIcon(a.icons[stopped])
+	tray.SetToolTip(title)
+	tray.MouseDown().Attach(func(_, _ int, button walk.MouseButton) {
+		if button == walk.LeftButton {
+			a.showWindow()
+		}
+	})
+	open := walk.NewAction()
+	open.SetText("&Open")
+	open.Triggered().Attach(a.showWindow)
+	exit := walk.NewAction()
+	exit.SetText("&Quit")
+	exit.Triggered().Attach(func() { walk.App().Exit(0) })
+	tray.ContextMenu().Actions().Add(open)
+	tray.ContextMenu().Actions().Add(exit)
+	return tray.SetVisible(true)
+}
+
+func copyText(text string) {
+	if err := walk.Clipboard().SetText(text); err != nil {
+		slog.Error("copying", "error", err)
+	}
+}
+
+func openURL(url string) {
+	verb, _ := windows.UTF16PtrFromString("open")
+	target, _ := windows.UTF16PtrFromString(url)
+	if err := windows.ShellExecute(0, verb, target, nil, nil, windows.SW_SHOWNORMAL); err != nil {
+		slog.Error("opening a link", "url", url, "error", err)
+	}
+}

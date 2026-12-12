@@ -29,9 +29,8 @@ project.
   its own, so the jitter between them undid the alignment. So alignment
   moves to the machine that composites.
 - **Parker's decisions** (2026-12-09, unless dated):
-  - The compositing machine lines the streams up itself, a target latency
-    behind real time (120 frames, for example), by their stamps and the
-    frame grid (below).
+  - The compositing machine lines the streams up itself, behind real time
+    by its clock slide (below), by their stamps and the frame grid (below).
   - vMix itself isn't put on the frame grid. It renders when it does; what
     counts is that the frames going into it are aligned between themselves.
   - vMix is worked with as it ships. It has no SDK for input sources, its
@@ -68,11 +67,40 @@ project.
     and ChronoTV's are, and keeps the machine's clock accurate as
     ChronoTV's does, as Parker decided: the same choice, page and custom
     actions (ChronoTV's AGENTS.md, "Keeping the clock accurate"). The
-    frontend holds each frame until its stamp plus the target latency by
-    the vMix machine's own clock, so that clock has to agree with the
-    publishers' as theirs agree with each other. The custom actions are
+    frontend holds each frame until the vMix machine's own clock, slid back
+    by the clock slide, reaches its stamp, so that clock has to agree with
+    the publishers' as theirs agree with each other.
+  - How far behind real time the frontend hands vMix its frames is its
+    clock slide, in ChronoTV's words and sign, as Parker decided
+    (ChronoTV's AGENTS.md, "The clock slide"): slid back by more than the
+    streams take to arrive, as `-2` seconds, it hands vMix each frame that
+    long after it was rendered. srtrelay's `targetLatency` is the slide
+    without its sign. The custom actions are
     copied from ChronoTV's `chronotv-msi-ca`, not shared: Parker expects no
     more than a couple of projects ever to need them.
+  - The frontend opens when vMix starts, where the installer's choice for
+    it is ticked, through Windows rather than code of its own, as Parker
+    decided, preferring less code running at run time to a process that
+    waits for vMix. The installer turns on Windows' auditing of process
+    creation (`Audit Process Creation`, event 4688, off by default), and
+    registers a scheduled task that an event of `vMix64.exe` starting
+    triggers. Event Log's XPath has no string functions (Microsoft's
+    "Consuming Events," "XPath 1.0 limitations"), so the trigger names
+    `vMix64.exe` by its full path, which the installer reads from vMix's
+    uninstall entry: `InstallLocation` of
+    `{93D664E9-E81E-4277-9E90-6CDABAC7208F}_is1`, in the 32-bit registry
+    (`C:\Program Files (x86)\vMix\` on Parker's machine). The task has no
+    time limit (Task Scheduler stops a task after 72 hours by default), and
+    ignores a new start while it runs.
+  - The frontend closes when vMix closes, where the installer's choice for
+    that is ticked, as Parker asked: the installer turns on
+    `Audit Process Termination` (event 4689, off by default too), and
+    registers a task that the event of `vMix64.exe` exiting triggers, which
+    runs `srtrelay-sync-frontend.exe --quit`. That asks the running copy to
+    quit, through a named event it waits on, so that it takes its tray icon
+    down; a process killed leaves its icon in the tray until the pointer
+    passes over it. Uninstalling removes both tasks, and puts each audit
+    setting back as the installer found it.
   - Koala's virtual camera (`koala-vcam` and `koala-vcam-source`) moved to a
     common repository rather than being copied, once this project used one
     (2026-12-10): `regulad/win-vcam-rs` (the name is Parker's), whose
@@ -99,28 +127,130 @@ project.
     of vMix's inputs, which called srtrelay in his productions, and vMix's
     inputs call the frontend instead. The operator enters the sources in its
     UI, and it tells them how to point each receiver at its synchronized
-    stream. srtrelay only listens, so the caller is the frontend's own: it
-    dials each source with `datarhei/gosrt`, srtrelay's SRT library, and
+    stream, both in the fields of vMix's SRT input rather than as URLs, as
+    Parker decided (vMix's help, "SRT Input"): a source is a Hostname, a
+    Port and a Stream ID, and a receiver is told its Stream Type,
+    `SRT (Caller)`, those three, and its Latency, the frontend's own on
+    loopback, which has to match at both ends, as vMix's help says. Toward
+    its sources, the frontend sets no SRT latency of its own: the clock
+    slide is the margin. SRT's latency is its window for resending lost
+    packets, which live mode, the only mode `datarhei/gosrt` speaks, always
+    has: its handshake refuses a peer without timestamp-based delivery and
+    too-late packet drop (`dial.go`). The larger of the two ends' latencies
+    wins, so a source's end sets it, and the frontend takes the library's
+    default, 120 ms. Each source shows its delay beside the clock slide, in
+    the slide's sign (`aligned: delay of -1.6 s`), so the operator sees
+    which delays the slide covers. That delay includes SRT's latency, since
+    srtrelay times a packet as SRT hands it over. srtrelay only listens, so
+    the caller is the frontend's own: it dials each source with
+    `datarhei/gosrt`, srtrelay's SRT library, and
     hands the connection to srtrelay's `Server.Handle` (`srt/server.go`) as
     a publisher of a local stream, so that srtrelay's own publishing path
     aligns it. vMix's inputs play the local streams from the same server,
-    on loopback. Its SRT support matches or exceeds upstream srtrelay's
-    (`README.md`), and like srtrelay, it doesn't support SRT's encryption,
-    as Parker decided.
+    on `127.0.0.1` at port 1337, srtrelay's default (IANA assigns SRT no
+    port), with a Latency of 120 ms, SRT's default, which loopback needs no
+    more than, as Parker decided. Its SRT support matches or exceeds
+    upstream srtrelay's (`README.md`), and like srtrelay, it doesn't
+    support SRT's encryption, as Parker decided.
   - The named pipe is `\\.\pipe\srtrelay-sync-frontend` (2026-12-11), and
-    it publishes only the time stamp. To each client that connects, the
-    frontend writes one message, the MISP time in microseconds of the frame
-    it has just handed vMix, as a line of ASCII, and closes the connection.
-    The pipe accepts no connection from the network, and the frontend
-    refuses to start while another program holds its name.
+    it publishes only the time. A client that connects stays connected, and
+    reads one line of ASCII after another, as Parker decided: this
+    computer's time, as ChronoTV's status bar writes it, with the clock
+    slide after its `Z` (ChronoTV's AGENTS.md, "The clock slide"), as
+    `2026-12-12 05:04:48.942Z-2s`. That reads as when the frames the
+    frontend is handing vMix were rendered: 2 s before 05:04:48.942. How
+    often a line comes, and how long a client may go without reading before
+    it's disconnected, are `lineInterval` and `writeTimeout` in
+    `internal/pipe`. The pipe accepts no connection from the network, and
+    the frontend refuses to start while another program holds its name.
 - **What else it feeds:** another project reads the time stamp of the video
   being played into vMix from the named pipe, and annotates gameplay clips
-  with it, as Parker described it. The pipe gives when a frame went into
-  vMix: vMix shows it later, by its input's SRT latency and decoding.
+  with it, as Parker described it. The pipe gives when the frames going
+  into vMix were rendered: vMix shows them later, by its input's SRT
+  latency and decoding.
   The pipe is an interface other programs depend on, so the frontend's
   versions follow Semantic Versioning.
 - **Platform:** Windows 11 on x64, at the x86-64-v3 level (`GOAMD64=v3`),
   as ChronoTV's target. vMix runs on Windows only.
+
+## The frontend's code
+
+- **The Go module is at the repository's root** (`go.mod`):
+  - `cmd/srtrelay-sync-frontend` is the tray application: its window and
+    tray icon (`app.go`), each source's status line (`status.go`), the
+    icons it loads from its resources (`icons.go`), and its start
+    (`main.go`). `icons/` draws the icons, as a program of its own.
+  - `internal/engine` runs srtrelay's server on loopback, with its
+    alignment on, and a caller for each source.
+  - `internal/pipe` is the named pipe.
+  - `internal/settings` keeps `settings.toml` in
+    `%LOCALAPPDATA%\srtrelay-sync-frontend`, where the log is too
+    (`log.txt`, and the last run's `log.old.txt`).
+- **Build it** with `go generate ./...`, then
+  `go build -ldflags "-H windowsgui" ./cmd/srtrelay-sync-frontend`, with
+  `GOAMD64=v3`, as CI does (`.github/workflows/check.yml`). `go generate`
+  draws the icons (below), then builds them, the manifest walk needs
+  (Common Controls 6, per-monitor DPI awareness) and the version resource,
+  from `winres/winres.json`, with `go-winres`, a tool of `go.mod`, into
+  `rsrc_windows_amd64.syso`, which git ignores.
+- **The icon is Font Awesome Free's `arrow-down-up-lock`,** as Parker chose
+  it, under CC BY 4.0: `README.md` gives the attribution, and the window's
+  footer links it. `icons/arrow-down-up-lock.svg` is Font Awesome's file
+  byte for byte, at the commit `icons/main.go` names, which the whitespace
+  hooks leave alone (`.pre-commit-config.yaml`). `icons/` draws it in a
+  color for the program and one for each state of the sources:
+  - An ICO file each, of every size Windows may show an icon at, into
+    `winres/`, which git ignores. The program loads them from its resources
+    by their IDs in `winres.json`, and Windows picks the size for each place
+    and scale. The program doesn't draw them itself, since walk scales an
+    icon made from an image to any DPI but the one it was made for
+    (`iconcache.go`).
+  - `icons/app.svg`, which `README.md` shows: the one file `go generate`
+    writes that git keeps, since GitHub shows only what's committed. CI
+    fails where it isn't what `go generate` writes.
+- **One copy runs.** A copy that finds the named event
+  `Local\srtrelay-sync-frontend.show` already made signals it and exits,
+  which opens the running copy's window. `--quit` signals
+  `Local\srtrelay-sync-frontend.quit`. Then the pipe: `go-winio` creates its
+  first instance only where no pipe of that name exists, so the frontend
+  can't start while another program holds the name.
+- **A source srtrelay drops keeps its delay on screen.** srtrelay forgets a
+  stream's statistics once it drops it (`timesync/manager.go`), so each
+  caller runs a `timesync.Tracker` of its own over the call's packets, as
+  srtrelay's publishing path does. A call that srtrelay ended without a
+  read error is one it dropped (`srt/server.go`, `publish`).
+- **The clock slide goes back an hour at most** (`engine.MaxSlide`), as
+  ChronoTV's does, as Parker decided. srtrelay holds every source's packets
+  for the slide's length, so a slide that long takes gigabytes of memory.
+- **Pitfalls:**
+  - `datarhei/gosrt` binds its listener with `SO_REUSEADDR`
+    (`net_windows.go`), with which Windows lets it bind a port that another
+    socket holds. So the engine binds the port once without it first,
+    which fails there.
+  - A `MainWindow` of `tailscale/walk` shows its toolbar, though it has no
+    buttons, over the top of the window, and Tab doesn't move between its
+    controls (`tailscale/walk#134`). `app.go` hides the toolbar with
+    `ShowWindow`, since walk's `SetVisible` compares with
+    `IsWindowVisible`, which is false while the window is hidden. It runs
+    `IsDialogMessage` from a pre-translate handler, and stacks each
+    container's controls in the order walk made them, since walk stacks
+    them the other way around, and Tab follows the stacking.
+  - A walk `Label` of several lines is sized too short, and clipped, and in
+    the sources' grid, a `Label` kept the width of its first text when its
+    text grew. A `TextLabel` takes the width its layout gives it, and the
+    height its text needs.
+  - `go-winio` closes the server's end of a pipe without disconnecting it,
+    so a client still reads what was written before the frontend closed the
+    connection (`go-winio` 0.6.4).
+  <!-- LTeX: rules-=A_INFINITIVE -->
+  - A pipe's buffers are 0 bytes unless its `PipeConfig` sets them, and a
+    write to it then waits until its client reads it, which `writeTimeout`
+    relies on (`pipe_test.go`, `TestServe`).
+  <!-- LTeX: rules#=A_INFINITIVE -->
+  - Font Awesome's path runs past its `viewBox`: the lock's body ends 32
+    units below it. An SVG shown as an image shows only its `viewBox`, so
+    `icons/` measures where the path is inked, centers the icons on that,
+    and gives `app.svg` that as its `viewBox`.
 
 ## What the streams carry
 
@@ -146,8 +276,8 @@ ChronoTV's AGENTS.md defines it; this file doesn't restate it.
   64 s; over internet NTP, a machine's offset is uncertain by up to half its
   round trip, 8.2 ms on Parker's machine (2026-12-08).
 - **The frontend hands vMix every stream's frame `n - L` together,** `L`
-  being the target latency in frames (srtrelay's `targetLatency`), and vMix
-  shows them when it next renders.
+  being the clock slide's length in frames, and vMix shows them when it
+  next renders.
 
 ## Ways into vMix
 
