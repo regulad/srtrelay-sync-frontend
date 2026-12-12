@@ -24,8 +24,9 @@ srtrelay-sync-frontend runs in the tray: click its icon to open its window.
 2. Add each source as you would add it to vMix: its Hostname, Port, and
    Source Stream ID. A source is named `cam1`, `cam2`, and so on, by its
    place in the list, unless you name it.
-3. Press Start/Restart. Each source then shows its delay, as
-   `aligned: delay of -1.6 s`.
+3. Press Start/Restart, and again after any change, which only it
+   applies. Each source then shows its delay, and how many inputs play it,
+   as `aligned: delay of -1.6 s; 1 caller connected`.
 4. In vMix, add each source with Add Input, Stream / SRT: Stream Type
    `SRT (Caller)`, Hostname `127.0.0.1`, Port `1337`, Latency `120`, and
    as its Stream ID, the source's Relay Stream ID, `play/` and its name.

@@ -142,7 +142,12 @@ project.
     default, 120 ms. Each source shows its delay beside the clock slide, in
     the slide's sign (`aligned: delay of -1.6 s`), so the operator sees
     which delays the slide covers. That delay includes SRT's latency, since
-    srtrelay times a packet as SRT hands it over. srtrelay only listens, so
+    srtrelay times a packet as SRT hands it over. After it comes how many
+    receivers play the source (`; 2 callers connected`), as Parker asked,
+    by srtrelay's count of the stream's clients: callers, as vMix's SRT
+    input names its Stream Type. A clock slide entered but not yet applied
+    says so beside its field, in bold, as Parker asked, since only
+    Start/Restart applies it. srtrelay only listens, so
     the caller is the frontend's own: it dials each source with
     `datarhei/gosrt`, srtrelay's SRT library, and
     hands the connection to srtrelay's `Server.Handle` (`srt/server.go`) as

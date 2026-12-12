@@ -115,9 +115,12 @@ func Start(cfg Config) (*Engine, error) {
 	manager := timesync.NewManager(timesync.Config{TargetLatency: -cfg.Slide})
 	server := srt.NewServer(&srt.Config{
 		Server: srt.ServerConfig{
-			Addresses:  []netip.AddrPort{address},
-			LatencyMs:  LatencyMs,
-			PacketSize: packetSize,
+			Addresses: []netip.AddrPort{address},
+			// The address receivers call, which GetStatistics would otherwise guess from the
+			// computer's name, and log.
+			PublicAddress: address.String(),
+			LatencyMs:     LatencyMs,
+			PacketSize:    packetSize,
 			// Receivers only play: publishers are the engine's own callers, which hand their
 			// connections to the server directly, where no authenticator looks at them.
 			Auth: auth.NewStaticAuth(auth.StaticAuthConfig{Allow: []string{"play/*"}}),
@@ -171,6 +174,9 @@ type Status struct {
 	// or negative.
 	Latency    time.Duration
 	HasLatency bool
+	// Receivers is how many receivers play the source's relay stream, as vMix's inputs do, by
+	// srtrelay's count of the stream's clients (relay/relay.go).
+	Receivers int
 }
 
 // Statuses reports every source, in the order of the Config.
@@ -179,6 +185,10 @@ func (e *Engine) Statuses() []Status {
 	for _, st := range e.sync.Statistics() {
 		stats[st.Name] = st
 	}
+	receivers := map[string]int{}
+	for _, st := range e.server.GetStatistics() {
+		receivers[st.Name] = st.Clients
+	}
 	statuses := make([]Status, len(e.callers))
 	for i, c := range e.callers {
 		var st *timesync.StreamStatistics
@@ -186,6 +196,7 @@ func (e *Engine) Statuses() []Status {
 			st = &s
 		}
 		statuses[i] = c.status(st)
+		statuses[i].Receivers = receivers[c.source.Name]
 	}
 	return statuses
 }

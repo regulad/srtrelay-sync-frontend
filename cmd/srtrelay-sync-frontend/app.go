@@ -26,6 +26,7 @@ type app struct {
 	tray        *walk.NotifyIcon
 	icons       map[health]*walk.Icon
 	slideEdit   *walk.NumberEdit
+	slideNotice *walk.Label
 	holder      *walk.Composite
 	sourcesBox  *walk.Composite
 	rows        []*row
@@ -190,7 +191,7 @@ func (a *app) createWindow(s settings.Settings) error {
 				"1. Set the clock slide, how far behind real time vMix gets the frames.\n" +
 				"2. Add each source: its Hostname, Port, and Source Stream ID, as you'd add it to vMix, and its " +
 				"name, which is cam1, cam2, and so on unless you give it one.\n" +
-				"3. Press Start/Restart.\n" +
+				"3. Press Start/Restart, and again after any change, which only it applies.\n" +
 				"4. In vMix, add an SRT input for each source, as the box at the bottom says.\n\n" +
 				"A source whose delay is beyond the clock slide is late: slide the clock further back."},
 			Composite{
@@ -198,16 +199,18 @@ func (a *app) createWindow(s settings.Settings) error {
 				Children: []Widget{
 					Label{Text: "Clock slide"},
 					NumberEdit{
-						AssignTo:  &a.slideEdit,
-						Decimals:  1,
-						Increment: 0.1,
-						MinValue:  engine.MaxSlide.Seconds(),
-						MaxValue:  -0.1,
-						Value:     s.Slide().Seconds(),
-						Suffix:    " s",
-						MinSize:   Size{Width: 110},
-						MaxSize:   Size{Width: 110},
+						AssignTo:       &a.slideEdit,
+						Decimals:       1,
+						Increment:      0.1,
+						MinValue:       engine.MaxSlide.Seconds(),
+						MaxValue:       -0.1,
+						Value:          s.Slide().Seconds(),
+						Suffix:         " s",
+						MinSize:        Size{Width: 110},
+						MaxSize:        Size{Width: 110},
+						OnValueChanged: a.showSlideNotice,
 					},
+					Label{AssignTo: &a.slideNotice},
 					HSpacer{},
 				},
 			},
@@ -269,6 +272,13 @@ func (a *app) createWindow(s settings.Settings) error {
 	// The window isn't shown yet, so walk's SetVisible, which compares with IsWindowVisible,
 	// wouldn't hide the toolbar.
 	win.ShowWindow(a.mw.ToolBar().Handle(), win.SW_HIDE)
+	// Bold, to be seen: walk's declarative Font makes none without a family or a size.
+	font := a.slideNotice.Font()
+	bold, err := walk.NewFont(font.Family(), font.PointSize(), font.Style()|walk.FontBold)
+	if err != nil {
+		return err
+	}
+	a.slideNotice.SetFont(bold)
 	walk.App().AddPreTranslateHandlerForHWND(a.mw.Handle(), dialogNavigation{a.mw})
 	// Closing the window hides it: the frontend keeps running in the tray.
 	a.mw.SetExitOnClose(false)
@@ -433,8 +443,26 @@ func (a *app) stop() {
 	}
 }
 
+// showSlideNotice says, beside the clock slide, when the sources run at a slide other than the one
+// entered, which only Start/Restart applies.
+func (a *app) showSlideNotice() {
+	if a.slideNotice == nil {
+		// The clock slide's field, made first, reports its first value before the notice exists.
+		return
+	}
+	a.mu.Lock()
+	running, slide := a.engine != nil, a.slide
+	a.mu.Unlock()
+	text := ""
+	if entered := (settings.Settings{ClockSlide: a.slideEdit.Value()}).Slide(); running && entered != slide {
+		text = "Press Start/Restart to apply it: the sources run at " + seconds(slide)
+	}
+	a.slideNotice.SetText(text)
+}
+
 // refresh shows every source's status, in the window and the tray.
 func (a *app) refresh() {
+	a.showSlideNotice()
 	a.mu.Lock()
 	e, slide := a.engine, a.slide
 	a.mu.Unlock()
@@ -463,7 +491,7 @@ func (a *app) refresh() {
 	}
 	for _, r := range a.rows {
 		if s, ok := byName[r.sourceName()]; ok {
-			r.status.SetText(describe(s))
+			r.status.SetText(statusLine(s))
 		} else {
 			r.status.SetText("not running: press Start/Restart")
 		}

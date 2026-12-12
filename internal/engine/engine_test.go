@@ -144,6 +144,9 @@ func TestEngine(t *testing.T) {
 		}
 		received += n
 	}
+	if got := e.Statuses()[0].Receivers; got != 1 {
+		t.Errorf("the untimed stream's receivers: %d, want 1", got)
+	}
 }
 
 func TestStartRefusesTakenPort(t *testing.T) {

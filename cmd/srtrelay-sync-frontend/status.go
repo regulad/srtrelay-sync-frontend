@@ -58,6 +58,20 @@ func describe(s engine.Status) string {
 	return "connected"
 }
 
+// callers is how many receivers play a stream, as vMix's inputs do, which its SRT inputs' Stream
+// Type calls callers.
+func callers(n int) string {
+	if n == 1 {
+		return "1 caller connected"
+	}
+	return fmt.Sprintf("%d callers connected", n)
+}
+
+// statusLine is a source's line under its fields: its status, then how many receivers play it.
+func statusLine(s engine.Status) string {
+	return describe(s) + "; " + callers(s.Receivers)
+}
+
 // health is how the tray icon shows the sources.
 type health int
 
@@ -70,8 +84,9 @@ const (
 
 // summarize is the line under the button that starts the sources, and how the tray shows them.
 func summarize(statuses []engine.Status) (string, health) {
-	aligned, late := 0, 0
+	aligned, late, receivers := 0, 0, 0
 	for _, s := range statuses {
+		receivers += s.Receivers
 		switch {
 		case s.State == "dropped":
 			late++
@@ -79,7 +94,7 @@ func summarize(statuses []engine.Status) (string, health) {
 			aligned++
 		}
 	}
-	line := fmt.Sprintf("Running: %d of %d sources aligned", aligned, len(statuses))
+	line := fmt.Sprintf("Running: %d of %d sources aligned; %s", aligned, len(statuses), callers(receivers))
 	switch {
 	case late > 0:
 		return line, failing
