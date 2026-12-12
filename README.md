@@ -1,9 +1,9 @@
-# The interposer
+# srtrelay-sync-frontend
 
-Lines up the SRT streams of several OBS machines running
-[ChronoTV](https://github.com/regulad/ChronoTV) by the time each frame
-carries, and hands each stream to vMix as an input of its own, so that the
-frames vMix takes together were rendered at the same instant.
+Relays the SRT streams of several OBS machines running
+[ChronoTV](https://github.com/regulad/ChronoTV) to vMix, lined up by the time
+each frame carries, so that the frames vMix takes together were rendered at
+the same instant. Other programs on the machine can read that time from it.
 
 > This project is intended as a workaround for those that rely on vMix in
 > their productions and are not at liberty to use a more extensible piece of
@@ -23,5 +23,4 @@ Anthropic's Claude Code using the model Claude Opus 5.5 was used to accelerate t
 
 All original work in this repository is licensed under the GNU Affero
 General Public License, version 3 or (at your option) any later version; see
-[LICENSE.md](./LICENSE.md). [ChronoTV](https://github.com/regulad/ChronoTV),
-in `third_party/chronotv`, is under the same license.
+[LICENSE.md](./LICENSE.md).

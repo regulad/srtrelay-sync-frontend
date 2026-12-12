@@ -1,5 +1,6 @@
 beamdump
 bugcheck
+cgo
 ChronoTV
 DirectShow
 filtergraphs
@@ -11,6 +12,7 @@ OMT
 rustfmt
 SMPTE
 srtrelay
+srtrelay-sync-frontend
 StudioCoast
 vMix
 win-vcam

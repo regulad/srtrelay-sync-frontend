@@ -1,3 +1,0 @@
-[submodule "third_party/chronotv"]
-	path = third_party/chronotv
-	url = https://github.com/regulad/ChronoTV.git

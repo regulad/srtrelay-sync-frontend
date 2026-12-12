@@ -1,12 +1,17 @@
-# Agent notes for the interposer
+# Agent notes for srtrelay-sync-frontend
 
-The interposer is a program on the vMix machine. It takes in several SRT
-streams from OBS machines running ChronoTV (`regulad/ChronoTV`), lines their
-frames up by the time each frame carries, and hands each stream to vMix as an
-input of its own, through an SRT relay on the same machine, so that the
-frames vMix gets together were rendered at the same instant. Parker named it the interposer (2026-12-09). The folder's name,
-`vMixProjectWorkingName`, is a placeholder: the repository's name is Parker's
-to give.
+srtrelay-sync-frontend is a program on the vMix machine. It takes in several
+SRT streams from OBS machines running ChronoTV (`regulad/ChronoTV`), lines
+their frames up by the time each frame carries, and relays each stream to
+vMix, on loopback, as an input of its own, so that the frames vMix gets
+together were rendered at the same instant. Other programs on the machine
+learn from it when the frames it relays were rendered (What else it feeds,
+below). Being srtrelay's alignment (`regulad/srtrelay`'s `feat/sync`) with
+what a vMix machine needs around it, Parker named it srtrelay-sync-frontend
+(2026-12-11). Until then, it was the interposer, a name that the measurement
+tooling's identifiers keep (`interposer-measure`, `interposer-vcam`). The
+folder's name, `vMixProjectWorkingName`, is a placeholder, and
+`.wakatime-project` files WakaTime's time under the project's name.
 
 Until 2026-12-09 this work was planned inside ChronoTV. Parker moved it out
 that day: ChronoTV is OBS-exclusive, and vMix ingest synchronization is this
@@ -17,57 +22,72 @@ project.
 - **Why:** productions are built on vMix, for its Replay above all, which
   takes each camera as an input of its own. One input that tiles every
   stream won't do.
-- **Why not align in srtrelay:** alignment was first done in `regulad/srtrelay`
-  (`feat/sync`, now `forktrunk`). It failed in production on two counts: the
-  receivers that pulled its streams didn't start them at the same moment, and
-  each stream came over a UDP socket of its own, so the jitter between them
-  undid the alignment. So alignment moves to the machine that composites.
+- **Why srtrelay moves onto the vMix machine:** alignment was first done in
+  `regulad/srtrelay`'s `feat/sync`, on a machine of its own. It failed in
+  production on two counts: the receivers that pulled its streams didn't
+  start them at the same moment, and each stream came over a UDP socket of
+  its own, so the jitter between them undid the alignment. So alignment
+  moves to the machine that composites.
 - **Parker's decisions** (2026-12-09, unless dated):
   - The compositing machine lines the streams up itself, a target latency
     behind real time (120 frames, for example), by their stamps and the
     frame grid (below).
   - vMix itself isn't put on the frame grid. It renders when it does; what
     counts is that the frames going into it are aligned between themselves.
-  - The interposer gets as close to vMix as vMix's inputs allow: a zero-copy
-    GPU surface, if there is one.
   - vMix is worked with as it ships. It has no SDK for input sources, its
     EULA forbids anyone to "decompile, reverse engineer" it
     (`licenses\eula.txt` in vMix 30.0.0.38), and StudioCoast, its maker,
     isn't asked for anything. What vMix does is learned from its help and
     from measuring it. vMix may be run for experiments freely.
-  - New low-level code is Rust.
-  - ChronoTV is a submodule, `third_party/chronotv`, for its receiving
-    crate, `chronotv-receive`, which takes a stream in through FFmpeg, reads
-    each frame's stamp, and hands out the frame that belongs to each frame of
-    the grid, with the stream's audio timed by the stamps, as Parker decided.
-    Its sample recordings are in Git LFS, which the interposer doesn't need:
-    `GIT_LFS_SKIP_SMUDGE=1` skips them as the submodule is checked out.
-  - A UI, if the interposer has one, is WinUI 3 through `windows-rs`'s
-    Reactor (`windows-reactor`), as Koala's tray is (Koala's `Cargo.toml`
-    pins it and says why).
-  - If the interposer uses a virtual camera, Koala's (`koala-vcam` and
-    `koala-vcam-source`) moves to a common repository that both use, rather
-    than being copied. Only then. It did (2026-12-10): `regulad/win-vcam-rs`
-    (the name is Parker's), whose crates, `win-vcam` and `win-vcam-source`,
-    the interposer and Koala take at a commit (`Cargo.toml`).
+  - New code is Go (2026-12-11), so that the frontend builds srtrelay's
+    packages in from `feat/sync`, at a pinned commit, rather than running
+    srtrelay beside it. What it adds is what doesn't belong in a fork that
+    may go upstream: the named pipe, which is Windows' alone, its service
+    and packaging, and its configuration for vMix. The measurement
+    tooling's senders, in `test/measure`, are Rust.
+  - A UI, if the frontend has one, is WinUI 3 in Go, through
+    `deploymenttheory/go-bindings-windowsappsdk` (2026-12-11), so that the
+    frontend stays pure Go. It's the one Go binding of WinUI 3 there is, MIT
+    and without cgo, and it's experimental: one maintainer, one release
+    (v0.1.0, 2026-08-03), and nothing but dependency updates since August
+    2026. An app that isn't packaged ships the Windows App SDK's bootstrap
+    DLL beside its executable, as its README says.
+  - Koala's virtual camera (`koala-vcam` and `koala-vcam-source`) moved to a
+    common repository rather than being copied, once this project used one
+    (2026-12-10): `regulad/win-vcam-rs` (the name is Parker's), whose
+    crates, `win-vcam` and `win-vcam-source`, the measurement tooling and
+    Koala take at a commit (`Cargo.toml`).
   - Window capture isn't a way in (2026-12-10): it would need the
-    interposer's windows on the operator's own desktop, and "simply
+    frontend's windows on the operator's own desktop, and "simply
     unacceptable to have an internal window visible at all."
-  - The interposer runs a local SRT relay (2026-12-11): vMix's inputs call
+  - The frontend relays to vMix over SRT (2026-12-11): vMix's inputs call
     it on loopback, as they call srtrelay in Parker's productions, and take
     the aligned streams from it, so nothing between them crosses the
-    network. A virtual camera was the other way in still standing, and
-    vMix's output kept virtual cameras together a little better than SRT
-    inputs, dropping no frames. But Replay, which productions are on vMix
-    for, recorded the cameras apart, while vMix's output of the same
-    cameras, at the same time, kept them within a frame. Over SRT, Replay
-    kept its cameras within a frame in most runs, and otherwise held a
-    camera's offset steady through the run (What the measurements found).
-    SRT carries each stream's audio too, though vMix doesn't hold SRT
-    inputs' audio together as it holds their video (also there).
-- **Platform:** Windows 11 on x64, at the x86-64-v3 level, as ChronoTV's
-  target. vMix runs on Windows only.
-- **Not decided:** the repository's name.
+    network. Parker first asked for the way in closest to vMix, a zero-copy
+    GPU surface if there was one, and vMix has none (Ways into vMix). A
+    virtual camera was the other way in still standing, and vMix's output
+    kept virtual cameras together a little better than SRT inputs,
+    dropping no frames. But Replay, which productions are on vMix for,
+    recorded the cameras apart, while vMix's output of the same cameras, at
+    the same time, kept them within a frame. Over SRT, Replay kept its
+    cameras within a frame in most runs, and otherwise held a camera's
+    offset steady through the run (What the measurements found). SRT
+    carries each stream's audio too, though vMix doesn't hold SRT inputs'
+    audio together as it holds their video (also there).
+  - The named pipe is `\\.\pipe\srtrelay-sync-frontend` (2026-12-11), and
+    it publishes only the time stamp. To each client that connects, the
+    frontend writes one message, the MISP time in microseconds of the frame
+    it has just handed vMix, as a line of ASCII, and closes the connection.
+    The pipe accepts no connection from the network, and the frontend
+    refuses to start while another program holds its name.
+- **What else it feeds:** another project reads the time stamp of the video
+  being played into vMix from the named pipe, and annotates gameplay clips
+  with it, as Parker described it. The pipe gives when a frame went into
+  vMix: vMix shows it later, by its input's SRT latency and decoding.
+  The pipe is an interface other programs depend on, so the frontend's
+  versions follow Semantic Versioning.
+- **Platform:** Windows 11 on x64, at the x86-64-v3 level (`GOAMD64=v3`),
+  as ChronoTV's target. vMix runs on Windows only.
 
 ## What the streams carry
 
@@ -84,16 +104,17 @@ ChronoTV's AGENTS.md defines it; this file doesn't restate it.
   still nearest to one alignment time, so a receiver counts any stream's
   frames from its stamps alone. MXL's `mxlTimestampToIndex()`
   (`dmf-mxl/mxl`, `lib/include/mxl/time.h`) is the oracle.
-- **A constant of the contract,** such as the offset from MISP time to PTP
-  time, comes from ChronoTV's crates, through the submodule, and is never
-  restated here.
+- **A constant of the contract** comes from srtrelay's `misb` package, which
+  the frontend builds in, and is never restated here: its `MISPOffset`, how
+  far MISP time runs ahead of UTC, changes with each leap second. ChronoTV's
+  crates hold the contract's own constants.
 - **How closely two publishers agree** is set by each machine's clock.
   ChronoTV's installer has Windows Time poll `time.cloudflare.com` every
   64 s; over internet NTP, a machine's offset is uncertain by up to half its
   round trip, 8.2 ms on Parker's machine (2026-12-08).
-- **The interposer hands vMix every stream's frame `n - L` together,** `L`
-  being the target latency in frames, and vMix shows them when it next
-  renders.
+- **The frontend hands vMix every stream's frame `n - L` together,** `L`
+  being the target latency in frames (srtrelay's `targetLatency`), and vMix
+  shows them when it next renders.
 
 ## Ways into vMix
 
@@ -108,7 +129,7 @@ asked for in 2018 and 2024, and no SDK.
   on a desktop that nothing shows has no frame in DWM. FFmpeg 9.1's
   `gfxcapture` (Windows Graphics Capture) found `ffplay`'s window on one
   but failed to set up (`Failed to get valid window rect`), and captured
-  the visible monitor at once (2026-12-10). So the interposer's windows
+  the visible monitor at once (2026-12-10). So the frontend's windows
   would have to be on the operator's desktop, if behind vMix or on another
   display, as vMix's help says its capture allows.
 - **A camera,** "supported Video Capture Devices," which a virtual camera
@@ -120,8 +141,8 @@ asked for in 2018 and 2024, and no SDK.
   apart (What the measurements found).
 - **OMT or NDI,** through each one's codec and the network stack.
 - **SRT or MPEG-TS,** which vMix decodes itself, with a `Latency` and a
-  `Decoder Delay` on each input. The interposer's way in, through a local
-  relay (Parker's decisions, above).
+  `Decoder Delay` on each input. The frontend's way in: it relays to vMix's
+  inputs (Parker's decisions, above).
 
 ## Measuring vMix
 
@@ -131,14 +152,14 @@ confirmed the order (2026-12-09): SRT on loopback first, the baseline, which
 takes nothing to build, then window capture, then a virtual camera. Then he
 asked that audio count too (2026-12-09). A window or a camera carries none,
 so either would need an audio path of its own, kept in step apart from the
-video. OMT carries both, but in a codec of its own, so the interposer would
+video. OMT carries both, but in a codec of its own, so the frontend would
 decode every stream for it, and it isn't a GPU path. Parker left the next
 step to the agent (2026-12-09), and OMT was measured next, as a test of
 whether a path that carries audio beside each frame does better. Window
 capture was then dropped (2026-12-10, above), so a virtual camera was
 measured next, video alone. Replay recorded virtual cameras apart, though
-vMix's output kept them together, so the interposer's way in is SRT,
-through a local relay (Parker's decisions, above).
+vMix's output kept them together, so the frontend relays to vMix over SRT
+(Parker's decisions, above).
 
 - **The method:** one process hands every input the same frame at the same
   instant, each frame carrying its number as a QR code. vMix shows the
@@ -198,9 +219,9 @@ through a local relay (Parker's decisions, above).
     Transport's C library, MIT, from `openmediatransport/libomtnet`'s
     binary release).
   - **`vcam-send`** (`test/measure/vcam-send`) makes virtual cameras of the
-    interposer's media source, on win-vcam, and writes each frame, in NV12,
-    to every camera's shared memory, which the source makes once vMix
-    starts the camera. DirectShow lists a camera as
+    measurement tooling's media source, on win-vcam, and writes each frame,
+    in NV12, to every camera's shared memory, which the source makes once
+    vMix starts the camera. DirectShow lists a camera as
     `<name> (Windows Virtual Camera)`. FFmpeg 9.1's DirectShow device list,
     which `send-vcam.ps1` reads for the cameras' paths, crashed as it
     exited (an access violation in `ntdll.dll`, in Windows' Application
@@ -208,7 +229,7 @@ through a local relay (Parker's decisions, above).
     whole list: the crash is only logged.
   - **The media source** is `interposer_vcam_source.dll`, from
     `vcam-source` (`test/measure/vcam-source`): win-vcam-source under the
-    interposer's own class, which `interposer-vcam` (`test/measure/vcam`)
+    tooling's own class, which `interposer-vcam` (`test/measure/vcam`)
     names, a crate of its own so that the DLL links neither FFmpeg nor
     libomt. Windows' camera service loads it as LocalService, so
     `vcam.ps1` installs it elevated, behind one UAC prompt: run it again
@@ -476,8 +497,8 @@ decoder off unless said otherwise, and 60 s a run.
   in those two, against 3 to 20 times without Replay recording. Replay's
   recordings of SRT inputs, by contrast, held one offset throughout
   (above). No bugcheck came during these runs either. This is why the
-  interposer runs a local SRT relay rather than virtual cameras (Parker's
-  decisions, above).
+  frontend relays to vMix over SRT rather than through virtual cameras
+  (Parker's decisions, above).
 - **Replay's playback of several cameras together isn't measured:** Parker
   dropped it (2026-12-09), when Replay's recordings had been in step. What
   was tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at
