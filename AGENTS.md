@@ -3,8 +3,8 @@
 The interposer is a program on the vMix machine. It takes in several SRT
 streams from OBS machines running ChronoTV (`regulad/ChronoTV`), lines their
 frames up by the time each frame carries, and hands each stream to vMix as an
-input of its own, so that the frames vMix gets together were rendered at the
-same instant. Parker named it the interposer (2026-12-09). The folder's name,
+input of its own, through an SRT relay on the same machine, so that the
+frames vMix gets together were rendered at the same instant. Parker named it the interposer (2026-12-09). The folder's name,
 `vMixProjectWorkingName`, is a placeholder: the repository's name is Parker's
 to give.
 
@@ -17,7 +17,7 @@ project.
 - **Why:** productions are built on vMix, for its Replay above all, which
   takes each camera as an input of its own. One input that tiles every
   stream won't do.
-- **Why not the relay:** alignment was first done in `regulad/srtrelay`
+- **Why not align in srtrelay:** alignment was first done in `regulad/srtrelay`
   (`feat/sync`, now `forktrunk`). It failed in production on two counts: the
   receivers that pulled its streams didn't start them at the same moment, and
   each stream came over a UDP socket of its own, so the jitter between them
@@ -53,10 +53,21 @@ project.
   - Window capture isn't a way in (2026-12-10): it would need the
     interposer's windows on the operator's own desktop, and "simply
     unacceptable to have an internal window visible at all."
+  - The interposer runs a local SRT relay (2026-12-11): vMix's inputs call
+    it on loopback, as they call srtrelay in Parker's productions, and take
+    the aligned streams from it, so nothing between them crosses the
+    network. A virtual camera was the other way in still standing, and
+    vMix's output kept virtual cameras together a little better than SRT
+    inputs, dropping no frames. But Replay, which productions are on vMix
+    for, recorded the cameras apart, while vMix's output of the same
+    cameras, at the same time, kept them within a frame. Over SRT, Replay
+    kept its cameras within a frame in most runs, and otherwise held a
+    camera's offset steady through the run (What the measurements found).
+    SRT carries each stream's audio too, though vMix doesn't hold SRT
+    inputs' audio together as it holds their video (also there).
 - **Platform:** Windows 11 on x64, at the x86-64-v3 level, as ChronoTV's
   target. vMix runs on Windows only.
-- **Not decided:** the repository's name, and where audio goes for an input
-  that carries none, such as a camera.
+- **Not decided:** the repository's name.
 
 ## What the streams carry
 
@@ -105,10 +116,12 @@ asked for in 2018 and 2024, and no SDK.
   are in system memory. Koala's virtual camera (`docs/virtual-camera.md` in
   `regulad/Koala`) found that DirectShow apps list such a camera by its name
   followed by `(Windows Virtual Camera)`, and that Windows converted its
-  NV12 to YUY2 for FFmpeg's DirectShow input.
+  NV12 to YUY2 for FFmpeg's DirectShow input. Replay records such cameras
+  apart (What the measurements found).
 - **OMT or NDI,** through each one's codec and the network stack.
 - **SRT or MPEG-TS,** which vMix decodes itself, with a `Latency` and a
-  `Decoder Delay` on each input.
+  `Decoder Delay` on each input. The interposer's way in, through a local
+  relay (Parker's decisions, above).
 
 ## Measuring vMix
 
@@ -121,9 +134,11 @@ so either would need an audio path of its own, kept in step apart from the
 video. OMT carries both, but in a codec of its own, so the interposer would
 decode every stream for it, and it isn't a GPU path. Parker left the next
 step to the agent (2026-12-09), and OMT was measured next, as a test of
-whether a path that carries audio beside each frame does better: the
-interposer's own way in isn't decided. Window capture was then dropped
-(2026-12-10, above), so a virtual camera was measured next, video alone.
+whether a path that carries audio beside each frame does better. Window
+capture was then dropped (2026-12-10, above), so a virtual camera was
+measured next, video alone. Replay recorded virtual cameras apart, though
+vMix's output kept them together, so the interposer's way in is SRT,
+through a local relay (Parker's decisions, above).
 
 - **The method:** one process hands every input the same frame at the same
   instant, each frame carrying its number as a QR code. vMix shows the
@@ -460,7 +475,9 @@ decoder off unless said otherwise, and 60 s a run.
   put them apart. Each output tile repeated a frame 85 to 102 times a run
   in those two, against 3 to 20 times without Replay recording. Replay's
   recordings of SRT inputs, by contrast, held one offset throughout
-  (above). No bugcheck came during these runs either.
+  (above). No bugcheck came during these runs either. This is why the
+  interposer runs a local SRT relay rather than virtual cameras (Parker's
+  decisions, above).
 - **Replay's playback of several cameras together isn't measured:** Parker
   dropped it (2026-12-09), when Replay's recordings had been in step. What
   was tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at
