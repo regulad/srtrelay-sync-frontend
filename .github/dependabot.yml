@@ -1,0 +1,64 @@
+# Dependabot keeps the project's dependencies current, weekly, as ChronoTV's
+# does:
+#   * the Rust crates of the measurement tooling (Cargo.toml, Cargo.lock);
+#   * the GitHub Actions in .github/workflows/;
+#   * the pre-commit hooks' revisions (.pre-commit-config.yaml).
+#
+# Not the FFmpeg and libomt that tools/ffmpeg.ps1 and tools/libomt.ps1 pin
+# by their SHA-256: those are moved by hand.
+#
+# Each ecosystem gets one PR a week, on Monday morning, grouping its minor and
+# patch updates; each major comes on its own. An update waits until its
+# release is two weeks old (`cooldown`); security updates don't wait.
+#
+# Dependabot's pull requests run .github/workflows/check.yml: the pre-commit
+# hooks, the build and the tests. Its `dependencies` label comes from
+# regulad/.github's settings.yml, which this repository's extends.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      # Minor and patch updates together; each major on its own.
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      pre-commit:
+        patterns: ["*"]

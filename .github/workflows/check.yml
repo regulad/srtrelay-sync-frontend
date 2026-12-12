@@ -1,0 +1,99 @@
+# Checks every pull request, Dependabot's among them, and every push to
+# master, as ChronoTV's and beamdump's check.yml do: the pre-commit hooks a
+# commit runs (.pre-commit-config.yaml), over the whole tree, and the build
+# and tests of the Cargo workspace (Cargo.toml), the measurement tooling's
+# senders. Its crates link the FFmpeg and libomt that tools/ffmpeg.ps1 and
+# tools/libomt.ps1 fetch, each checked by its SHA-256.
+#
+# On x64 alone: the project targets Windows 11 on x64 (AGENTS.md, "Scope"),
+# and the two scripts fetch x64 builds.
+#
+# What the job downloads or builds outside this repository is cached, and
+# only a push to master saves the caches: pull requests read them.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Hooks and tests
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PRE_COMMIT_VERSION: 4.7.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The hooks' environments, which pre-commit builds from the revisions
+      # .pre-commit-config.yaml pins, and pip's downloads of pre-commit and
+      # of the hooks' packages.
+      - name: Restore pre-commit
+        id: pre-commit
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~\.cache\pre-commit
+            ~\AppData\Local\pip\Cache
+          key: pre-commit-${{ runner.os }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: pre-commit
+        run: python -m pip install "pre-commit==$env:PRE_COMMIT_VERSION"
+      # LTeX+ and Codebook run with the settings regulad/dotfiles installs,
+      # which CI doesn't have.
+      - name: Hooks
+        env:
+          SKIP: ltex-plus,codebook
+        run: python -m pre_commit run --all-files --show-diff-on-failure
+      - name: Save pre-commit
+        if: github.ref == 'refs/heads/master' && steps.pre-commit.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~\.cache\pre-commit
+            ~\AppData\Local\pip\Cache
+          key: ${{ steps.pre-commit.outputs.cache-primary-key }}
+      # FFmpeg and libomt, under a key of the scripts that pin them.
+      - name: Restore third_party
+        id: third-party
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            third_party/ffmpeg
+            third_party/libomt
+          key: third-party-${{ hashFiles('tools/ffmpeg.ps1', 'tools/libomt.ps1') }}
+      - name: FFmpeg and libomt
+        run: |
+          ./tools/ffmpeg.ps1
+          ./tools/libomt.ps1
+      - name: Save third_party
+        if: github.ref == 'refs/heads/master' && steps.third-party.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            third_party/ffmpeg
+            third_party/libomt
+          key: ${{ steps.third-party.outputs.cache-primary-key }}
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      # Cargo's downloads and the dependencies' object files
+      # (Swatinem/rust-cache). The workspace's own crates aren't cached: a
+      # checkout makes their files newer than any cached build, so Cargo
+      # rebuilds them anyway, as Koala and Warlock found.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Tests
+        run: cargo test --workspace --locked

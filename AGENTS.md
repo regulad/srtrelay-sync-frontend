@@ -261,7 +261,9 @@ vMix's output kept them together, so the frontend relays to vMix over SRT
 
   `tools/libomt.ps1` and `tools/ffmpeg.ps1` fetch libomt and FFmpeg into
   `third_party/`, each a pinned release checked by its SHA-256, and
-  `.cargo/config.toml` points the build at them.
+  `.cargo/config.toml` points the build at them. CI
+  (`.github/workflows/check.yml`) runs both, then builds and tests the
+  workspace, after the hooks.
 - **vMix runs out of sight,** as the `hidden-desktop` skill describes, on
   the desktop `interposer-measure`: `hidden-desktop.ps1` holds the desktop
   code that the scripts dot-source. The files vMix rewrites in Parker's

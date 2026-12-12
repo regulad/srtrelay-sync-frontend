@@ -1,0 +1,22 @@
+# Repository configuration, managed by the Settings app
+# (https://github.com/repository-settings/app). The shared defaults come from
+# regulad/.github; this file sets only what is this repository's own.
+_extends: .github
+
+repository:
+  name: srtrelay-sync-frontend
+  # README.md's first paragraph, which the readme-description hook holds it
+  # to.
+  description: >-
+    Relays the SRT streams of several OBS machines running ChronoTV to vMix,
+    lined up by the time each frame carries, so that the frames vMix takes
+    together were rendered at the same instant. Other programs on the
+    machine can read that time from it.
+  homepage: ""
+  private: true
+  # Topics: comma-and-space separated string, NOT a YAML list.
+  topics: vmix, srt, mpeg-ts, misb, timecode, obs-studio, windows
+  default_branch: master
+
+  archived: false
+  is_template: false
