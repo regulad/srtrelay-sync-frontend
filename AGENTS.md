@@ -158,9 +158,10 @@ interposer's own way in isn't decided. Window capture was then dropped
 - **The scripts,** in `test/measure/`, each with its use in its help:
   `measure-output.ps1` measures vMix's output from start to finish, over
   SRT (the baseline), OMT or virtual cameras, and `measure-replay.ps1`
-  Replay, over the same three (`-Transport`). `send-srt.ps1` sends the numbered
-  frames to several SRT inputs, encoded once, from one FFmpeg,
-  `send-omt.ps1` to several OMT sources, from `omt-send`, and
+  Replay, over the same three (`-Transport`), and with `-CaptureOutput`,
+  vMix's output beside it. `send-srt.ps1` sends the numbered frames to
+  several SRT inputs, encoded once, from one FFmpeg, `send-omt.ps1` to
+  several OMT sources, from `omt-send`, and
   `send-vcam.ps1` to several virtual cameras, from `vcam-send` (below).
   `vcam.ps1` installs the cameras' media source. `read-tiles.ps1` reads a
   recording's tiles back, with the spreads, each tile's lag, and its repeats
@@ -185,7 +186,11 @@ interposer's own way in isn't decided. Window capture was then dropped
     interposer's media source, on win-vcam, and writes each frame, in NV12,
     to every camera's shared memory, which the source makes once vMix
     starts the camera. DirectShow lists a camera as
-    `<name> (Windows Virtual Camera)`.
+    `<name> (Windows Virtual Camera)`. FFmpeg 9.1's DirectShow device list,
+    which `send-vcam.ps1` reads for the cameras' paths, crashed as it
+    exited (an access violation in `ntdll.dll`, in Windows' Application
+    log) every time, with the cameras or without them, after printing the
+    whole list: the crash is only logged.
   - **The media source** is `interposer_vcam_source.dll`, from
     `vcam-source` (`test/measure/vcam-source`): win-vcam-source under the
     interposer's own class, which `interposer-vcam` (`test/measure/vcam`)
@@ -434,8 +439,8 @@ decoder off unless said otherwise, and 60 s a run.
   35 and OMT's 1 to 298. A camera carries no audio, so its audio would
   need a path of its own (Measuring vMix, above). No bugcheck came during
   the camera runs.
-- **Replay didn't keep the virtual cameras' frames together, as vMix's
-  output did.** In four 60 s runs of `measure-replay.ps1 -Transport Camera`
+- **Replay didn't keep the virtual cameras' frames together, though vMix's
+  output did at the same time.** In four 60 s runs of `measure-replay.ps1 -Transport Camera`
   (2026-12-11), video alone, `vcam-send`'s writes of each frame to the four
   cameras ended 0.0 to 0.8 ms apart at the median and 14.0 to 59.5 ms at
   most, more than a frame apart in 0 to 8 frames a run, so the spread is
@@ -446,10 +451,16 @@ decoder off unless said otherwise, and 60 s a run.
   its own, where the output's tiles repeated 3 to 20 times. The spread
   didn't grow: in every run, the four files' first and last frames carried
   the same number, and the cameras came apart and back together in
-  between. Replay's recordings of SRT inputs, by contrast, held one offset
-  throughout (above). Why isn't known: whether vMix's output of the same
-  cameras also comes apart while Replay records them wasn't measured.
-  No bugcheck came during these runs either.
+  between. In two more runs, with `-CaptureOutput`, which records vMix's
+  output of the same cameras while Replay records them, the output's tiles
+  were together in 92.9 and 97.3% of frames, and within a frame of each
+  other in all but 5 and 1 frames. Replay's files were together in 25.1
+  and 56.9%, within a frame in 66.5 and 88.8%, and up to 6 and 7 frames
+  apart. So vMix had the cameras' frames together, and Replay's recording
+  put them apart. Each output tile repeated a frame 85 to 102 times a run
+  in those two, against 3 to 20 times without Replay recording. Replay's
+  recordings of SRT inputs, by contrast, held one offset throughout
+  (above). No bugcheck came during these runs either.
 - **Replay's playback of several cameras together isn't measured:** Parker
   dropped it (2026-12-09), when Replay's recordings had been in step. What
   was tried: `ReplayQuadModeOn` left the Replay API's `channelMode` at

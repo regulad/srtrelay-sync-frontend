@@ -93,8 +93,6 @@ $rate = '60000/1001'
 
 $columns = [int][Math]::Ceiling([Math]::Sqrt($Count))
 $rows = [int][Math]::Ceiling($Count / $columns)
-$tileWidth = [int](1920 / $columns)
-$tileHeight = [int](1080 / $rows)
 
 $folder = [IO.Directory]::CreateTempSubdirectory('interposer-')
 $preset = Join-Path $folder.FullName 'measure-output.vmix'
@@ -173,15 +171,7 @@ try {
     $state = Get-VMixState
     $run.VMix = "$($state.vmix.version) $($state.vmix.edition)"
 
-    Invoke-VMixFunction AddInput @{ Value = 'Colour|#FFFFFF' }
-    $tiler = @((Get-VMixState).vmix.inputs.input)[-1].number
-    foreach ($n in 1..$Count) {
-        Invoke-VMixFunction SetLayer @{ Input = $tiler; Value = "$n,$n" }
-        $x = (($n - 1) % $columns) * $tileWidth
-        $y = [Math]::Floor(($n - 1) / $columns) * $tileHeight
-        Invoke-VMixFunction "SetLayer${n}Rectangle" @{ Input = $tiler; Value = "$x,$y,$tileWidth,$tileHeight" }
-    }
-    Invoke-VMixFunction CutDirect @{ Input = $tiler }
+    [void] (Add-VMixTiler -Count $Count -Columns $columns -Rows $rows)
     if ($Transport -ne 'Camera') { foreach ($n in 1..$Count) { Invoke-VMixFunction AudioOn @{ Input = $n } } }
 
     # Every tile shows a frame number before the capture starts.
@@ -208,18 +198,7 @@ try {
     Invoke-VMixFunction StartExternal
     Start-Sleep -Seconds 2
     $run.CaptureStarted = (Get-Date).ToString('o')
-    # A capture that falls behind holds up vMix's renderer, not just itself:
-    # with FFmpeg's default muxer queue, a write that blocked for about 230 ms
-    # every 4.8 s left gaps of 13 to 15 frames in the capture, and after each
-    # one some inputs composited that many frames behind the others. To null,
-    # or with this queue (-thread_queue_size, which in FFmpeg 9.1 is the
-    # muxer's, an output option), every frame arrived (2026-12-09).
-    # One DirectShow input of both devices, so that their timestamps are on
-    # one clock, its graph's.
-    & ffmpeg -hide_banner -loglevel error -nostdin -y -f dshow -video_size 1280x720 -framerate $rate -rtbufsize 512M `
-        -i 'video=vMix Video:audio=vMix Audio' -t $Seconds -c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p `
-        -c:a pcm_s16le -thread_queue_size 4096 $capture
-    if ($LASTEXITCODE -ne 0) { throw "FFmpeg exited with $LASTEXITCODE capturing vMix's External output" }
+    Save-VMixOutput -Path $capture -Seconds $Seconds
     Invoke-VMixFunction StopExternal
 } finally {
     if ($senderJob) { Stop-Job $senderJob -ErrorAction SilentlyContinue; Remove-Job $senderJob -Force -ErrorAction SilentlyContinue }

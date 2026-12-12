@@ -27,12 +27,16 @@ Camera, the interposer's virtual cameras, which vcam.ps1 installs.
    and vMix plays both outputs to none, without beamdump, which the run
    checks.
 3. It waits, up to -WarmupSeconds, for every input to show a frame number,
-   and, except for Camera, turns every input's audio on (AudioOn).
+   and, except for Camera, turns every input's audio on (AudioOn). With
+   -CaptureOutput, it tiles the inputs on vMix's output (Add-VMixTiler).
 4. Through vMix's windows, from a helper on its desktop
    (ui/invoke-helper.ps1), it adds a Replay input on the session folder
    (ui/add-replay.ps1), and chooses the inputs as its cameras
    (ui/configure-replay.ps1): vMix's API can do neither.
 5. It records for -Seconds (ReplayStartRecording, ReplayStopRecording).
+   With -CaptureOutput, it turns vMix's External output on first, and
+   records it for as long, to capture.mkv (Save-VMixOutput), as
+   measure-output.ps1 does.
 6. However that goes, it stops the sender and vMix (stop-vmix.ps1).
 7. It tiles the cameras' recordings into recorded.mkv in -OutputFolder,
    frame i of each side by side: Replay starts every camera's file at the
@@ -40,6 +44,9 @@ Camera, the interposer's virtual cameras, which vcam.ps1 installs.
    is the same moment to Replay. It reads the tiles (read-tiles.ps1) into
    frames.csv, prints the summary, and writes the run's settings to run.json,
    with beamdump's version, and the session file vMix wrote to replay2.xml.
+   With -CaptureOutput, it reads the capture's tiles too, into
+   output-frames.csv, and prints their summary before Replay's: whether
+   vMix's output kept the inputs together while Replay recorded them.
 8. Except for Camera, it reads the audio marks in each camera's file,
    pairs each with the frame of that camera that shows its number, and
    prints how far each camera's audio is from its video, and how far apart
@@ -60,13 +67,17 @@ session file holding only the format, it recorded that (vMix 30.0.0.38,
 
 .EXAMPLE
 ./test/measure/measure-replay.ps1 -Transport Camera -OutputFolder E:\measure\replay-camera-1 -Seconds 60
+
+.EXAMPLE
+./test/measure/measure-replay.ps1 -Transport Camera -CaptureOutput -OutputFolder E:\measure\replay-camera-output-1 -Seconds 60
 #>
 [CmdletBinding()]
 param(
     # Where recorded.mkv, frames.csv, marks.csv, run.json, replay2.xml and
     # ui.log go, for OMT and Camera, the sender's log, send.log, and its
-    # sends, sends.csv, and for OMT, libomt's, in omt. Never vMix's storage
-    # folder, which Nextcloud syncs on Parker's machine.
+    # sends, sends.csv, for OMT, libomt's, in omt, and with -CaptureOutput,
+    # capture.mkv and output-frames.csv. Never vMix's storage folder, which
+    # Nextcloud syncs on Parker's machine.
     [Parameter(Mandatory)] [string] $OutputFolder,
     [ValidateSet('SRT', 'OMT', 'Camera')] [string] $Transport = 'SRT',
     # Replay's settings window offers six cameras; FFmpeg's xstack, which
@@ -84,7 +95,10 @@ param(
     [int] $BitRate = 100,
     # Keeps the cameras' recordings, Replay's own files, in -OutputFolder:
     # at 100 Mbps, 750 MB a minute each.
-    [switch] $KeepRecordings
+    [switch] $KeepRecordings,
+    # Also records vMix's output of the inputs, tiled, while Replay records
+    # them: whether a spread is Replay's alone.
+    [switch] $CaptureOutput
 )
 $ErrorActionPreference = 'Stop'
 $OutputFolder = (New-Item -ItemType Directory -Force -Path $OutputFolder).FullName
@@ -111,11 +125,13 @@ $tileHeight = [int]($height / $rows)
 $work = [IO.Directory]::CreateTempSubdirectory('interposer-').FullName
 $log = Join-Path $OutputFolder 'ui.log'
 $recorded = Join-Path $OutputFolder 'recorded.mkv'
+$capture = Join-Path $OutputFolder 'capture.mkv'
 $run = [ordered]@{
     Started = (Get-Date).ToString('o'); Transport = $Transport; Count = $Count; Seconds = $Seconds
     Format = "${width}x$height, $interval x 100 ns"; BitRate = $BitRate; Columns = $columns; Rows = $rows
 }
 if ($Transport -eq 'SRT') { $run.LatencyMs = $LatencyMs }
+$run.CaptureOutput = [bool]$CaptureOutput
 $senderLog = Join-Path $OutputFolder 'send.log'
 try {
     $preset = Join-Path $work 'measure-replay.vmix'
@@ -191,12 +207,14 @@ try {
             Pop-Location
         }
         if ($Transport -ne 'Camera') { foreach ($camera in $inputs) { Invoke-VMixFunction AudioOn @{ Input = $camera.key } } }
+        if ($CaptureOutput) { [void] (Add-VMixTiler -Count $Count -Columns $columns -Rows $rows -Width $width -Height $height) }
 
         $helper = Join-Path $PSScriptRoot 'ui\invoke-helper.ps1'
         & $helper -Script (Join-Path $PSScriptRoot 'ui\add-replay.ps1') -Log $log -Arguments @{ SessionFolder = $session }
         if (-not (Get-VMixInput | Where-Object type -eq 'Replay')) { throw 'vMix has no Replay input after Add Input' }
         & $helper -Script (Join-Path $PSScriptRoot 'ui\configure-replay.ps1') -Log $log -Arguments @{ Cameras = ($inputs.title -join '|') }
 
+        if ($CaptureOutput) { Invoke-VMixFunction StartExternal; Start-Sleep -Seconds 2 }
         # Replay may take a moment to take its cameras after OK.
         $deadline = (Get-Date).AddSeconds(10)
         while ($true) {
@@ -204,8 +222,10 @@ try {
             catch { if ((Get-Date) -gt $deadline) { throw }; Start-Sleep -Seconds 1 }
         }
         $run.RecordingStarted = (Get-Date).ToString('o')
-        Start-Sleep -Seconds $Seconds
+        if ($CaptureOutput) { Save-VMixOutput -Path $capture -Seconds $Seconds }
+        else { Start-Sleep -Seconds $Seconds }
         Invoke-VMixFunction ReplayStopRecording
+        if ($CaptureOutput) { Invoke-VMixFunction StopExternal }
     } finally {
         if ($senderJob) { Stop-Job $senderJob -ErrorAction SilentlyContinue; Remove-Job $senderJob -Force -ErrorAction SilentlyContinue }
         if ($Transport -eq 'OMT') { & (Join-Path $PSScriptRoot 'send-omt.ps1') -Stop }
@@ -245,6 +265,13 @@ try {
     Remove-VMixWorkFolder -Path $work
 }
 
+if ($CaptureOutput) {
+    Write-Host "vMix's output, while Replay recorded:"
+    $outputFrames = @(& (Join-Path $PSScriptRoot 'read-tiles.ps1') -Path $capture -Columns $columns -Rows $rows -Summary)
+    if ($outputFrames.Count) { $outputFrames | Export-Csv -LiteralPath (Join-Path $OutputFolder 'output-frames.csv') -NoTypeInformation }
+    else { Write-Warning 'No frame number could be read from the capture of vMix''s output.' }
+    Write-Host "Replay's recordings:"
+}
 $frames = @(& (Join-Path $PSScriptRoot 'read-tiles.ps1') -Path $recorded -Columns $columns -Rows $rows -Summary)
 if ($frames.Count) { $frames | Export-Csv -LiteralPath (Join-Path $OutputFolder 'frames.csv') -NoTypeInformation }
 if ($Transport -eq 'Camera') {

@@ -156,6 +156,52 @@ function New-VMixAudioOutputSetting {
     @{ AudioBusSettingsXML = $value }
 }
 
+function Add-VMixTiler {
+    # Tiles inputs 1 to -Count, the preset's, on vMix's output, and returns
+    # the tiler's input number: a color input that AddInput adds, whose layers
+    # hold the inputs in a grid of -Columns by -Rows over its -Width by
+    # -Height frame, cut to the output (AGENTS.md, "The tiles").
+    param(
+        [Parameter(Mandatory)] [int] $Count,
+        [Parameter(Mandatory)] [int] $Columns,
+        [Parameter(Mandatory)] [int] $Rows,
+        [int] $Width = 1920,
+        [int] $Height = 1080
+    )
+    Invoke-VMixFunction AddInput @{ Value = 'Colour|#FFFFFF' }
+    $tiler = @((Get-VMixState).vmix.inputs.input)[-1].number
+    $tileWidth = [int]($Width / $Columns)
+    $tileHeight = [int]($Height / $Rows)
+    foreach ($n in 1..$Count) {
+        Invoke-VMixFunction SetLayer @{ Input = $tiler; Value = "$n,$n" }
+        $x = (($n - 1) % $Columns) * $tileWidth
+        $y = [Math]::Floor(($n - 1) / $Columns) * $tileHeight
+        Invoke-VMixFunction "SetLayer${n}Rectangle" @{ Input = $tiler; Value = "$x,$y,$tileWidth,$tileHeight" }
+    }
+    Invoke-VMixFunction CutDirect @{ Input = $tiler }
+    $tiler
+}
+
+function Save-VMixOutput {
+    # Records vMix's External output, which StartExternal turns on, from its
+    # DirectShow devices, `vMix Video` (1280x720 at 59.94, the only mode it
+    # offers) and `vMix Audio` (the master mix, 48 kHz stereo), losslessly,
+    # for -Seconds, to -Path, a Matroska file.
+    param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] [int] $Seconds)
+    # A capture that falls behind holds up vMix's renderer, not just itself:
+    # with FFmpeg's default muxer queue, a write that blocked for about 230 ms
+    # every 4.8 s left gaps of 13 to 15 frames in the capture, and after each
+    # one some inputs composited that many frames behind the others. To null,
+    # or with this queue (-thread_queue_size, which in FFmpeg 9.1 is the
+    # muxer's, an output option), every frame arrived (2026-12-09).
+    # One DirectShow input of both devices, so that their timestamps are on
+    # one clock, its graph's.
+    & ffmpeg -hide_banner -loglevel error -nostdin -y -f dshow -video_size 1280x720 -framerate 60000/1001 -rtbufsize 512M `
+        -i 'video=vMix Video:audio=vMix Audio' -t $Seconds -c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p `
+        -c:a pcm_s16le -thread_queue_size 4096 $Path
+    if ($LASTEXITCODE -ne 0) { throw "FFmpeg exited with $LASTEXITCODE capturing vMix's External output" }
+}
+
 function Remove-VMixWorkFolder {
     # Removes a run's temporary folder once vMix has stopped. vMix may hold
     # its files for a moment after it exits: removed at once, quietly, 13
@@ -172,4 +218,4 @@ function Remove-VMixWorkFolder {
     }
 }
 
-Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, New-VMixOmtPreset, New-VMixCameraPreset, New-VMixAudioOutputSetting, Remove-VMixWorkFolder
+Export-ModuleMember -Function Set-VMixAddress, Get-VMixState, Invoke-VMixFunction, Get-VMixInput, New-VMixSrtPreset, New-VMixOmtPreset, New-VMixCameraPreset, New-VMixAudioOutputSetting, Add-VMixTiler, Save-VMixOutput, Remove-VMixWorkFolder
