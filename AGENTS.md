@@ -130,8 +130,9 @@ project.
     stream, both in the fields of vMix's SRT input rather than as URLs, as
     Parker decided (vMix's help, "SRT Input"): a source is a Hostname, a
     Port and a Stream ID, and a receiver is told its Stream Type,
-    `SRT (Caller)`, those three, and its Latency, the frontend's own on
-    loopback, which has to match at both ends, as vMix's help says. Toward
+    `SRT (Caller)`, those three, the Stream ID being the source's Relay
+    Stream ID (below), and its Latency, the frontend's own on loopback,
+    which has to match at both ends, as vMix's help says. Toward
     its sources, the frontend sets no SRT latency of its own: the clock
     slide is the margin. SRT's latency is its window for resending lost
     packets, which live mode, the only mode `datarhei/gosrt` speaks, always
@@ -152,6 +153,16 @@ project.
     more than, as Parker decided. Its SRT support matches or exceeds
     upstream srtrelay's (`README.md`), and like srtrelay, it doesn't
     support SRT's encryption, as Parker decided.
+  - Each source has a name, which is `cam1`, `cam2`, and so on, by its slot,
+    unless the operator gives it one, as Parker decided: an empty name
+    shows its slot's as a placeholder, and Start/Restart fills it in
+    (`settings.DefaultName`). The window shows two stream IDs, as Parker
+    asked, so that neither is taken for the other: the Source Stream ID,
+    which the frontend calls the source with, and which sources on
+    different hosts may share, and the Relay Stream ID, which vMix's input
+    plays it with. The name sets the Relay Stream ID, as `play/<name>`
+    (`engine.RelayStreamID`), and the operator doesn't edit it apart from
+    the name, as Parker decided.
   - The named pipe is `\\.\pipe\srtrelay-sync-frontend` (2026-12-11), and
     it publishes only the time. A client that connects stays connected, and
     reads one line of ASCII after another, as Parker decided: this

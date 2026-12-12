@@ -159,6 +159,16 @@ func TestStartRefusesTakenPort(t *testing.T) {
 	}
 }
 
+func TestRelayStreamID(t *testing.T) {
+	// vMix's inputs called srtrelay with play/<name> in Parker's productions.
+	if id, err := RelayStreamID("cam1"); err != nil || id != "play/cam1" {
+		t.Errorf("cam1: %q, %v", id, err)
+	}
+	if id, err := RelayStreamID("a/b"); err == nil {
+		t.Errorf("a/b: %q", id)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	source := Source{Name: "cam", Hostname: "example.com", Port: 1337, StreamID: "play/cam"}
 	for _, tc := range []struct {

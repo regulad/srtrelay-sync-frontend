@@ -7,6 +7,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -32,12 +34,30 @@ type Source struct {
 	Name     string `toml:"name"`
 	Hostname string `toml:"hostname"`
 	Port     uint16 `toml:"port"`
+	// StreamID is the source's own stream ID: the window's Source Stream ID.
 	StreamID string `toml:"stream_id"`
 }
 
 // Default is the settings until the operator saves any.
 func Default() Settings {
 	return Settings{ClockSlide: DefaultSlide.Seconds()}
+}
+
+// DefaultName is the name of the source in the slot i, counted from 0, until the operator
+// names it: cam1 for the first.
+func DefaultName(i int) string {
+	return "cam" + strconv.Itoa(i+1)
+}
+
+// Named is the settings with each source the operator didn't name named by its DefaultName.
+func (s Settings) Named() Settings {
+	s.Sources = slices.Clone(s.Sources)
+	for i := range s.Sources {
+		if s.Sources[i].Name == "" {
+			s.Sources[i].Name = DefaultName(i)
+		}
+	}
+	return s
 }
 
 // Slide is the clock slide, rounded to the millisecond.

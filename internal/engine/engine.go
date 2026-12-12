@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/voc/srtrelay/auth"
 	"github.com/voc/srtrelay/relay"
 	"github.com/voc/srtrelay/srt"
+	"github.com/voc/srtrelay/stream"
 	"github.com/voc/srtrelay/timesync"
 )
 
@@ -54,6 +54,16 @@ type Engine struct {
 // source's packets for the slide's length, so an hour of a 10 Mb/s source is 4.5 GB.
 const MaxSlide = -time.Hour
 
+// RelayStreamID is the stream ID that receivers play the source named name with, as srtrelay
+// writes it (stream/streamid.go): play/<name>. A name with a slash in it has none.
+func RelayStreamID(name string) (string, error) {
+	id, err := stream.NewStreamID(name, "", stream.ModePlay)
+	if err != nil {
+		return "", err
+	}
+	return id.String(), nil
+}
+
 // Validate reports what of cfg the engine can't run.
 func Validate(cfg Config) error {
 	if cfg.Slide >= 0 {
@@ -64,10 +74,11 @@ func Validate(cfg Config) error {
 	}
 	names := map[string]bool{}
 	for _, s := range cfg.Sources {
+		_, idErr := RelayStreamID(s.Name)
 		switch {
 		case s.Name == "":
 			return errors.New("every source needs a name")
-		case strings.Contains(s.Name, "/"):
+		case idErr != nil:
 			return fmt.Errorf("the source %q can't have a slash in its name", s.Name)
 		case names[s.Name]:
 			return fmt.Errorf("two sources are named %q", s.Name)

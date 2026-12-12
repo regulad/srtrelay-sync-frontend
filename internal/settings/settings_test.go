@@ -41,6 +41,21 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestNamed(t *testing.T) {
+	s := Settings{Sources: []Source{{}, {Name: "wide"}, {}}}
+	got := s.Named()
+	var names []string
+	for _, source := range got.Sources {
+		names = append(names, source.Name)
+	}
+	if want := []string{"cam1", "wide", "cam3"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("names %q, want %q", names, want)
+	}
+	if s.Sources[0].Name != "" {
+		t.Error("Named changed the settings it was called on")
+	}
+}
+
 func TestLoadKeepsDefaultsForMissingKeys(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.toml")
 	if err := os.WriteFile(p, []byte("[[sources]]\nname = \"cam1\"\n"), 0o600); err != nil {

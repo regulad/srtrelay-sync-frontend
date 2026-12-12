@@ -16,10 +16,12 @@ import (
 // Source is a stream to call, in the fields of vMix's SRT input (AGENTS.md, "Parker's
 // decisions").
 type Source struct {
-	// Name is the stream's name on loopback, which receivers play as play/<Name>.
+	// Name is the stream's name on loopback, which receivers play by its RelayStreamID.
 	Name     string
 	Hostname string
 	Port     uint16
+	// StreamID is the source's own stream ID, which the caller calls it with: the window's
+	// Source Stream ID. Sources on different hosts may share one.
 	StreamID string
 }
 

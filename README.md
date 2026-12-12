@@ -21,14 +21,15 @@ srtrelay-sync-frontend runs in the tray: click its icon to open its window.
 1. Set the clock slide, how far behind real time vMix gets the frames, as
    in ChronoTV: `-2.0 s` hands vMix each frame two seconds after it was
    rendered. It has to be further back than every source's delay.
-2. Add each source as you would add it to vMix: its Hostname, Port and
-   Stream ID, under a name of your choosing.
+2. Add each source as you would add it to vMix: its Hostname, Port, and
+   Source Stream ID. A source is named `cam1`, `cam2`, and so on, by its
+   place in the list, unless you name it.
 3. Press Start/Restart. Each source then shows its delay, as
    `aligned: delay of -1.6 s`.
 4. In vMix, add each source with Add Input, Stream / SRT: Stream Type
    `SRT (Caller)`, Hostname `127.0.0.1`, Port `1337`, Latency `120`, and
-   the Stream ID its Copy vMix Stream ID button copies. Turn off Use
-   Hardware Decoder for an input that Instant Replay records.
+   as its Stream ID, the source's Relay Stream ID, `play/` and its name.
+   Turn off Use Hardware Decoder for an input that Instant Replay records.
 
 Closing the window leaves it running in the tray.
 

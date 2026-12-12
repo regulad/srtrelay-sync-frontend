@@ -44,9 +44,30 @@ type app struct {
 
 // row is a source's line in the window.
 type row struct {
-	name, hostname, streamID *walk.LineEdit
-	port                     *walk.NumberEdit
-	status                   *walk.TextLabel
+	// slot is the row's place among the sources, counted from 0.
+	slot                            int
+	name, hostname, streamID, relay *walk.LineEdit
+	port                            *walk.NumberEdit
+	status                          *walk.TextLabel
+}
+
+// sourceName is the name the row's source runs under: its name, or its slot's while it has none.
+func (r *row) sourceName() string {
+	if name := r.name.Text(); name != "" {
+		return name
+	}
+	return settings.DefaultName(r.slot)
+}
+
+// showRelayStreamID shows the stream ID that vMix plays the row's source with, which a name with
+// a slash in it has none of.
+func (r *row) showRelayStreamID() {
+	if r.relay == nil {
+		// The name's field, made first, reports its first text before this field exists.
+		return
+	}
+	id, _ := engine.RelayStreamID(r.sourceName())
+	r.relay.SetText(id)
 }
 
 func runApp(show, quit windows.Handle) error {
@@ -92,7 +113,7 @@ func runApp(show, quit windows.Handle) error {
 	}()
 
 	if len(s.Sources) > 0 {
-		a.start(s)
+		a.start(s.Named())
 	} else {
 		a.showWindow()
 	}
@@ -148,7 +169,7 @@ func (a *app) createWindow(s settings.Settings) error {
 	vmix = append(vmix, vmixField("Port", strconv.Itoa(engine.Port))...)
 	vmix = append(vmix, vmixField("Latency", strconv.Itoa(engine.LatencyMs))...)
 	vmix = append(vmix,
-		Label{Text: "Stream ID"}, Label{Text: "the source's own: its Copy vMix Stream ID button copies it", ColumnSpan: 3},
+		Label{Text: "Stream ID"}, Label{Text: "the source's Relay Stream ID, which its Copy button copies", ColumnSpan: 3},
 		Label{Text: "Use Hardware Decoder"}, Label{Text: "off, where Instant Replay records the input", ColumnSpan: 3},
 	)
 
@@ -156,17 +177,19 @@ func (a *app) createWindow(s settings.Settings) error {
 		AssignTo: &a.mw,
 		Title:    title,
 		Icon:     a.icons[stopped],
-		MinSize:  Size{Width: 760, Height: 600},
-		Size:     Size{Width: 900, Height: 760},
-		Visible:  false,
-		Layout:   VBox{},
+		// Wide enough for the sources' grid, whose fields are 771 wide together.
+		MinSize: Size{Width: 820, Height: 600},
+		Size:    Size{Width: 900, Height: 760},
+		Visible: false,
+		Layout:  VBox{},
 		Children: []Widget{
 			// A TextLabel, which walk sizes by its text's height at its width: a Label of several
 			// lines is sized too short, and clipped.
 			TextLabel{Text: title + " calls your SRT sources, lines up their frames by when each was rendered, " +
 				"and hands them to vMix together.\n\n" +
 				"1. Set the clock slide, how far behind real time vMix gets the frames.\n" +
-				"2. Add each source as you'd add it to vMix: its Hostname, Port and Stream ID.\n" +
+				"2. Add each source: its Hostname, Port, and Source Stream ID, as you'd add it to vMix, and its " +
+				"name, which is cam1, cam2, and so on unless you give it one.\n" +
 				"3. Press Start/Restart.\n" +
 				"4. In vMix, add an SRT input for each source, as the box at the bottom says.\n\n" +
 				"A source whose delay is beyond the clock slide is late: slide the clock further back."},
@@ -292,31 +315,39 @@ func (a *app) buildRows(sources []settings.Source) error {
 	}
 	a.rows = nil
 	children := []Widget{
-		Label{Text: "Name"}, Label{Text: "Hostname"}, Label{Text: "Port"}, Label{Text: "Stream ID"}, Label{},
+		Label{Text: "Name"}, Label{Text: "Hostname"}, Label{Text: "Port"}, Label{Text: "Source Stream ID"},
+		Label{Text: "Relay Stream ID"}, Label{},
 	}
-	for _, source := range sources {
-		r := &row{}
+	for i, source := range sources {
+		r := &row{slot: i}
 		a.rows = append(a.rows, r)
 		children = append(children,
-			LineEdit{AssignTo: &r.name, Text: source.Name, CueBanner: "cam1", MinSize: Size{Width: 120}},
+			// A name left empty is the slot's, which Start/Restart fills in.
+			LineEdit{AssignTo: &r.name, Text: source.Name, CueBanner: settings.DefaultName(i),
+				MinSize: Size{Width: 100}, OnTextChanged: r.showRelayStreamID},
 			LineEdit{AssignTo: &r.hostname, Text: source.Hostname, CueBanner: "relay.example.com",
-				MinSize: Size{Width: 240}},
+				MinSize: Size{Width: 200}},
 			NumberEdit{AssignTo: &r.port, Decimals: 0, MinValue: 0, MaxValue: 65535, Value: float64(source.Port),
 				MinSize: Size{Width: 80}, MaxSize: Size{Width: 80}},
-			LineEdit{AssignTo: &r.streamID, Text: source.StreamID, CueBanner: "play/cam1", MinSize: Size{Width: 180}},
-			PushButton{Text: "Copy vMix Stream ID", OnClicked: func() { copyText("play/" + r.name.Text()) }},
+			LineEdit{AssignTo: &r.streamID, Text: source.StreamID, CueBanner: "optional", MinSize: Size{Width: 140}},
+			// The name sets it, so the operator doesn't.
+			LineEdit{AssignTo: &r.relay, ReadOnly: true, MinSize: Size{Width: 140}},
+			PushButton{Text: "Copy", OnClicked: func() { copyText(r.relay.Text()) }},
 			// A TextLabel, which takes the width of its columns, and wraps a long status there
 			// rather than widening the grid, as a Label would.
-			TextLabel{AssignTo: &r.status, ColumnSpan: 5},
+			TextLabel{AssignTo: &r.status, ColumnSpan: 6},
 		)
 	}
 	err := Composite{
 		AssignTo: &a.sourcesBox,
-		Layout:   Grid{Columns: 5, MarginsZero: true, Alignment: AlignHNearVNear},
+		Layout:   Grid{Columns: 6, MarginsZero: true, Alignment: AlignHNearVNear},
 		Children: children,
 	}.Create(NewBuilder(a.holder))
 	if err != nil {
 		return err
+	}
+	for _, r := range a.rows {
+		r.showRelayStreamID()
 	}
 	stackInOrder(a.mw)
 	return nil
@@ -355,9 +386,10 @@ func (a *app) removeRow() {
 	}
 }
 
-// restart saves the settings as the window shows them, and runs the sources again.
+// restart saves the settings as the window shows them, a source without a name taking its slot's,
+// and runs the sources again.
 func (a *app) restart() {
-	s := a.edited()
+	s := a.edited().Named()
 	if err := engine.Validate(s.Config()); err != nil {
 		walk.MsgBox(a.mw, title, err.Error(), walk.MsgBoxIconWarning)
 		return
@@ -365,6 +397,9 @@ func (a *app) restart() {
 	if err := settings.Save(s); err != nil {
 		walk.MsgBox(a.mw, title, "Couldn't save the settings: "+err.Error(), walk.MsgBoxIconError)
 		return
+	}
+	for i, r := range a.rows {
+		r.name.SetText(s.Sources[i].Name)
 	}
 	a.start(s)
 }
@@ -427,7 +462,7 @@ func (a *app) refresh() {
 		a.late[s.Name] = late
 	}
 	for _, r := range a.rows {
-		if s, ok := byName[r.name.Text()]; ok {
+		if s, ok := byName[r.sourceName()]; ok {
 			r.status.SetText(describe(s))
 		} else {
 			r.status.SetText("not running: press Start/Restart")
