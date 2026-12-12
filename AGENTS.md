@@ -235,10 +235,14 @@ project.
     `IsDialogMessage` from a pre-translate handler, and stacks each
     container's controls in the order walk made them, since walk stacks
     them the other way around, and Tab follows the stacking.
-  - A walk `Label` of several lines is sized too short, and clipped, and in
-    the sources' grid, a `Label` kept the width of its first text when its
-    text grew. A `TextLabel` takes the width its layout gives it, and the
-    height its text needs.
+  - A message that `IsDialogMessage` handled skips walk's post-dispatch,
+    where walk lays out what the message's handlers changed, so the
+    handler runs the window's `OnPostDispatch` itself, as walk's own
+    dialogs do (`DefaultModalPreTranslate`). Without it, the rows that `+`
+    makes are never laid out, and don't show.
+  - A walk `Label` of several lines is sized too short, and clipped: a
+    `TextLabel` takes the width its layout gives it, and the height its text
+    needs, so a source's status wraps rather than widening the grid.
   - `go-winio` closes the server's end of a pipe without disconnecting it,
     so a client still reads what was written before the frontend closed the
     connection (`go-winio` 0.6.4).

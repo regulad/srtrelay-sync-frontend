@@ -246,7 +246,7 @@ func (a *app) createWindow(s settings.Settings) error {
 	// The window isn't shown yet, so walk's SetVisible, which compares with IsWindowVisible,
 	// wouldn't hide the toolbar.
 	win.ShowWindow(a.mw.ToolBar().Handle(), win.SW_HIDE)
-	walk.App().AddPreTranslateHandlerForHWND(a.mw.Handle(), dialogNavigation(a.mw.Handle()))
+	walk.App().AddPreTranslateHandlerForHWND(a.mw.Handle(), dialogNavigation{a.mw})
 	// Closing the window hides it: the frontend keeps running in the tray.
 	a.mw.SetExitOnClose(false)
 	a.mw.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
@@ -258,10 +258,17 @@ func (a *app) createWindow(s settings.Settings) error {
 
 // dialogNavigation gives a window a dialog's keyboard navigation: Tab, the arrow keys and
 // mnemonics move between its controls.
-type dialogNavigation win.HWND
+type dialogNavigation struct{ mw *walk.MainWindow }
 
 func (d dialogNavigation) OnPreTranslate(msg *win.MSG) bool {
-	return win.IsDialogMessage(win.HWND(d), msg)
+	if !win.IsDialogMessage(d.mw.Handle(), msg) {
+		return false
+	}
+	// IsDialogMessage dispatched the message, so walk's message loop skips what it does after
+	// dispatching one: the layout that the message's handlers asked for, such as for the rows that
+	// + makes. walk's own dialogs run it the same way (DefaultModalPreTranslate).
+	d.mw.OnPostDispatch()
+	return true
 }
 
 // stackInOrder puts each container's controls in z-order as walk made them, which is the order
@@ -298,8 +305,8 @@ func (a *app) buildRows(sources []settings.Source) error {
 				MinSize: Size{Width: 80}, MaxSize: Size{Width: 80}},
 			LineEdit{AssignTo: &r.streamID, Text: source.StreamID, CueBanner: "play/cam1", MinSize: Size{Width: 180}},
 			PushButton{Text: "Copy vMix Stream ID", OnClicked: func() { copyText("play/" + r.name.Text()) }},
-			// A TextLabel, which takes the width of its columns: a Label here keeps the width of
-			// its first text, and clips a longer one.
+			// A TextLabel, which takes the width of its columns, and wraps a long status there
+			// rather than widening the grid, as a Label would.
 			TextLabel{AssignTo: &r.status, ColumnSpan: 5},
 		)
 	}
