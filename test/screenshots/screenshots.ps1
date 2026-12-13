@@ -42,9 +42,10 @@ param(
     # A build of srtrelay-sync-frontend. One is built from this checkout
     # otherwise, as CI builds it.
     [string] $Exe,
-    # ChronoTV's test publisher: its 33.2026.12.13 release, by the digest of
-    # its image's index (podman image inspect's RepoDigests).
-    [string] $Image = 'ghcr.io/regulad/chronotv-publisher:33.2026.12.13@sha256:e681b333904b867374278b40100100ef1f2043bc854cda686e365d12ffd7c6d2',
+    # ChronoTV's test publisher: its 33.2026.12.13_1 release, the first whose
+    # publishers play the card in step, by the digest of its image's index
+    # (podman image inspect's RepoDigests).
+    [string] $Image = 'ghcr.io/regulad/chronotv-publisher:33.2026.12.13_1@sha256:38c6d0ea600349fb802c3cb1324e780e840fd348aad7499b3acaaa696572dc1f',
     # How long each publisher's packets take to leave it, in milliseconds,
     # one publisher for each: what networks' latencies might be, as Parker
     # chose them, so that vMix calling the publishers shows them apart.
