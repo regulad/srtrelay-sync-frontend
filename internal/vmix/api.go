@@ -23,26 +23,36 @@ const apiURL = "http://127.0.0.1:8088/api"
 // apiTimeout is how long the frontend waits for vMix's API to answer.
 const apiTimeout = 3 * time.Second
 
+// Check is what CheckNotOpen found.
+type Check struct {
+	// Running is whether vMix runs, and Answered whether its API answered.
+	Running, Answered bool
+	// Version and Edition are vMix's, as its API's state gives them, if it answered.
+	Version, Edition string
+}
+
 // CheckNotOpen returns an error if vMix has the preset at p open, or if vMix runs and its API
 // doesn't answer, so that the frontend can't tell, as Parker decided. vMix doesn't keep a
 // preset's file open once it has loaded it (AGENTS.md, "Pitfalls"), so only its API can say.
-func CheckNotOpen(p string) error {
-	running, err := running()
-	if err != nil {
-		return fmt.Errorf("couldn't tell whether vMix runs: %w", err)
+func CheckNotOpen(p string) (Check, error) {
+	var c Check
+	var err error
+	if c.Running, err = running(); err != nil {
+		return c, fmt.Errorf("couldn't tell whether vMix runs: %w", err)
 	}
-	if !running {
-		return nil
+	if !c.Running {
+		return c, nil
 	}
-	open, err := openPreset()
+	s, err := apiState()
 	if err != nil {
-		return fmt.Errorf("vMix is running, but its API at %s doesn't answer, so the frontend can't tell "+
+		return c, fmt.Errorf("vMix is running, but its API at %s doesn't answer, so the frontend can't tell "+
 			"whether it has %s open: %w", apiURL, filepath.Base(p), err)
 	}
-	if open != "" && samePath(open, p) {
-		return fmt.Errorf("vMix has %s open", filepath.Base(p))
+	c.Answered, c.Version, c.Edition = true, s.Version, s.Edition
+	if s.Preset != "" && samePath(s.Preset, p) {
+		return c, fmt.Errorf("vMix has %s open", filepath.Base(p))
 	}
-	return nil
+	return c, nil
 }
 
 // running reports whether vMix runs.
@@ -64,26 +74,31 @@ func running() (bool, error) {
 	return false, err
 }
 
-// openPreset is the preset vMix has open, as its API's state names it, or empty if it names
-// none.
-func openPreset() (string, error) {
+// state is what the frontend reads of vMix's API's state: the preset it has open, empty if it
+// names none, and its version and edition.
+type state struct {
+	XMLName xml.Name `xml:"vmix"`
+	Preset  string   `xml:"preset"`
+	Version string   `xml:"version"`
+	Edition string   `xml:"edition"`
+}
+
+// apiState is vMix's state, as its API gives it.
+func apiState() (state, error) {
 	client := http.Client{Timeout: apiTimeout}
 	resp, err := client.Get(apiURL)
 	if err != nil {
-		return "", err
+		return state{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("it answered %s", resp.Status)
+		return state{}, fmt.Errorf("it answered %s", resp.Status)
 	}
-	var state struct {
-		XMLName xml.Name `xml:"vmix"`
-		Preset  string   `xml:"preset"`
+	var s state
+	if err := xml.NewDecoder(resp.Body).Decode(&s); err != nil {
+		return state{}, err
 	}
-	if err := xml.NewDecoder(resp.Body).Decode(&state); err != nil {
-		return "", err
-	}
-	return state.Preset, nil
+	return s, nil
 }
 
 // samePath reports whether two paths name the same file, by the file itself where both exist.

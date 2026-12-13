@@ -15,9 +15,9 @@ const INTRO: [&str; 4] = [
      Public License, version 3 or (at your option) any later version. Its source code is at \
      https://github.com/regulad/srtrelay-sync-frontend.",
     "The license follows, and is installed with the program.",
-    "The program and the installer are built with other free software, srtrelay and Sentry's SDK for C among \
-     it, which sends the installer's diagnostics (PRIVACY.md says what, and how to turn them off), and its \
-     icon is Font Awesome's: THIRD-PARTY-NOTICES.txt, installed with the program, has their licenses.",
+    "The program and the installer are built with other free software, srtrelay and Sentry's SDKs for Go and \
+     C among it, which send their diagnostics (PRIVACY.md says what, and how to turn them off), and its icon \
+     is Font Awesome's: THIRD-PARTY-NOTICES.txt, installed with the program, has their licenses.",
 ];
 
 /// The licenses, in the order the page shows them.

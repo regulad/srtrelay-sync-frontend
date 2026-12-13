@@ -22,9 +22,11 @@ type Adopted struct {
 	Source string
 }
 
-// Skipped is an input that Adopt left as it was, and why.
+// Skipped is an input that Adopt left as it was, and why: Reason in words, and Code as the
+// frontend's usage statistics count it (AGENTS.md, "Diagnostics").
 type Skipped struct {
 	Input  Input
+	Code   string
 	Reason string
 }
 
@@ -58,8 +60,8 @@ func Adopt(preset []byte, doc settings.Document, relay Relay) (Adoption, error) 
 	a := Adoption{Document: doc.Named()}
 	targets := map[int]Target{}
 	for _, in := range inputs {
-		if reason := a.skip(in, relay); reason != "" {
-			a.Skipped = append(a.Skipped, Skipped{in, reason})
+		if code, reason := a.skip(in, relay); code != "" {
+			a.Skipped = append(a.Skipped, Skipped{in, code, reason})
 			continue
 		}
 		name := a.source(in, played)
@@ -79,27 +81,27 @@ func Adopt(preset []byte, doc settings.Document, relay Relay) (Adoption, error) 
 	return a, nil
 }
 
-// skip says why the input isn't adopted, or nothing if it is.
-func (a *Adoption) skip(in Input, relay Relay) string {
+// skip says why the input isn't adopted, as a code and in words, or nothing if it is.
+func (a *Adoption) skip(in Input, relay Relay) (code, reason string) {
 	switch {
 	case in.StreamType == StreamTypeListener:
-		return "it's a listener"
+		return "listener", "it's a listener"
 	case in.StreamType == StreamTypeRendezvous:
-		return "it's a rendezvous input"
+		return "rendezvous", "it's a rendezvous input"
 	case in.StreamType != StreamTypeCaller:
-		return fmt.Sprintf("its Stream Type, %d, isn't one this frontend knows", in.StreamType)
+		return "stream_type", fmt.Sprintf("its Stream Type, %d, isn't one this frontend knows", in.StreamType)
 	case in.Hostname == "":
-		return "it has no hostname"
+		return "no_hostname", "it has no hostname"
 	case in.Port == 0:
-		return "it has no port"
+		return "no_port", "it has no port"
 	case in.Passphrase:
-		return "it has a passphrase, and the frontend doesn't support SRT's encryption"
+		return "passphrase", "it has a passphrase, and the frontend doesn't support SRT's encryption"
 	case callsRelay(in, relay):
-		return "it already calls the frontend"
+		return "calls_relay", "it already calls the frontend"
 	case !in.Rewritable:
-		return "it isn't saved as vMix 30 saves SRT inputs"
+		return "unrewritable", "it isn't saved as vMix 30 saves SRT inputs"
 	}
-	return ""
+	return "", ""
 }
 
 // callsRelay reports whether the input is a caller that already calls the relay.

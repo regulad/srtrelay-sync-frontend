@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gosrt "github.com/datarhei/gosrt"
+	"github.com/regulad/srtrelay-sync-frontend/internal/diagnostics"
 	"github.com/voc/srtrelay/srt"
 	"github.com/voc/srtrelay/timesync"
 )
@@ -38,6 +39,31 @@ const republishDelay = 100 * time.Millisecond
 // publisher holds the name.
 var errRefused = errors.New("srtrelay refused to publish the stream: is its name taken?")
 
+// errPanicked is why a caller stopped after a panic, which diagnostics.Recover stopped.
+var errPanicked = errors.New("an internal error stopped calling the source; Start/Restart calls it again")
+
+// Usage is a source's run, as the frontend's usage statistics count it (AGENTS.md,
+// "Diagnostics").
+type Usage struct {
+	// Calls is how many calls to the source got through, and DialFailures how many didn't.
+	Calls, DialFailures int
+	// Drops and Refusals are how many times srtrelay dropped a call of the source, or refused to
+	// publish one.
+	Drops, Refusals int
+	// Hangups is how many calls ended on a read's error.
+	Hangups int
+	// Delay is the source's last delay, from capture to its arrival here, and MaxDelay its
+	// longest, as Statuses saw them, if HasDelay.
+	Delay, MaxDelay time.Duration
+	HasDelay        bool
+	// State is srtrelay's last state of the source's alignment that Statuses saw.
+	State string
+	// MaxReceivers is the most receivers Statuses saw play the source.
+	MaxReceivers int
+	// Panicked is whether a panic stopped the source's caller.
+	Panicked bool
+}
+
 type caller struct {
 	source Source
 	server *srt.Server
@@ -55,6 +81,15 @@ type caller struct {
 	hasDropped bool
 	// publishes counts the times the caller has handed srtrelay a call, which the tests read.
 	publishes int
+	usage     Usage
+}
+
+// panicked stops the caller after diagnostics.Recover stopped a panic in it.
+func (c *caller) panicked() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.connected, c.tracker, c.err = false, nil, errPanicked
+	c.usage.Panicked = true
 }
 
 // run calls the source, hands the call to srtrelay as a publisher of the source's name, and
@@ -66,10 +101,14 @@ func (c *caller) run(ctx context.Context) {
 		config.StreamId = c.source.StreamID
 		conn, err := dial(ctx, address, config)
 		if err == nil {
+			c.mu.Lock()
+			c.usage.Calls++
+			c.mu.Unlock()
 			c.handle(ctx, conn)
 		} else if ctx.Err() == nil {
 			c.mu.Lock()
 			c.err = err
+			c.usage.DialFailures++
 			c.mu.Unlock()
 		}
 		select {
@@ -88,6 +127,7 @@ func dial(ctx context.Context, address string, config gosrt.Config) (gosrt.Conn,
 	}
 	results := make(chan result, 1)
 	go func() {
+		defer diagnostics.Recover("calling a source", func() { results <- result{nil, errPanicked} })
 		conn, err := gosrt.Dial("srt", address, config)
 		results <- result{conn, err}
 	}()
@@ -96,6 +136,7 @@ func dial(ctx context.Context, address string, config gosrt.Config) (gosrt.Conn,
 		return r.conn, r.err
 	case <-ctx.Done():
 		go func() {
+			defer diagnostics.Recover("hanging up on a source", nil)
 			if r := <-results; r.conn != nil {
 				r.conn.Close()
 			}
@@ -111,6 +152,7 @@ func (c *caller) handle(ctx context.Context, conn gosrt.Conn) {
 	callCtx, hangUp := context.WithCancel(ctx)
 	defer hangUp()
 	go func() {
+		defer diagnostics.Recover("hanging up on a source", nil)
 		<-callCtx.Done()
 		conn.Close()
 	}()
@@ -146,12 +188,17 @@ func (c *caller) handle(ctx context.Context, conn gosrt.Conn) {
 		switch {
 		case p.readErr != nil:
 			c.err = p.readErr
+			c.usage.Hangups++
 			c.mu.Unlock()
 			return
 		case !p.read:
 			c.err, wait = errRefused, redialDelay
-		case snapshot.Ready():
-			c.dropped, c.hasDropped = snapshot.Latency, true
+			c.usage.Refusals++
+		default:
+			c.usage.Drops++
+			if snapshot.Ready() {
+				c.dropped, c.hasDropped = snapshot.Latency, true
+			}
 		}
 		c.mu.Unlock()
 
@@ -159,6 +206,7 @@ func (c *caller) handle(ctx context.Context, conn gosrt.Conn) {
 			if ctx.Err() == nil {
 				c.mu.Lock()
 				c.err = err
+				c.usage.Hangups++
 				c.mu.Unlock()
 			}
 			return
@@ -237,5 +285,17 @@ func (c *caller) status(st *timesync.StreamStatistics) Status {
 	if c.hasDropped {
 		s.State, s.Latency, s.HasLatency = "dropped", c.dropped, true
 	}
+	if s.HasLatency {
+		c.usage.Delay, c.usage.HasDelay = s.Latency, true
+		c.usage.MaxDelay = max(c.usage.MaxDelay, s.Latency)
+	}
+	c.usage.State = s.State
 	return s
+}
+
+// seeReceivers records that Statuses saw n receivers play the source.
+func (c *caller) seeReceivers(n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.usage.MaxReceivers = max(c.usage.MaxReceivers, n)
 }

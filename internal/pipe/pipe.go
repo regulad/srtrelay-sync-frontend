@@ -11,9 +11,11 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Microsoft/go-winio"
+	"github.com/regulad/srtrelay-sync-frontend/internal/diagnostics"
 )
 
 // Path is the pipe's name.
@@ -48,14 +50,33 @@ func listen(path string) (net.Listener, error) {
 	return winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: securityDescriptor})
 }
 
+// clients counts the pipe's clients, for the frontend's usage statistics (AGENTS.md,
+// "Diagnostics"): how many Serve has accepted, how many are connected, and the most connected at
+// once since Clients last read it.
+var clients struct{ accepted, connected, peak atomic.Int64 }
+
+// Clients returns how many clients Serve has accepted, and the most connected at once since
+// Clients was last called, which it then starts counting again from how many are connected.
+func Clients() (accepted, peak int64) {
+	return clients.accepted.Load(), clients.peak.Swap(clients.connected.Load())
+}
+
+// connect counts a client in.
+func connect() {
+	clients.accepted.Add(1)
+	n := clients.connected.Add(1)
+	for p := clients.peak.Load(); n > p && !clients.peak.CompareAndSwap(p, n); p = clients.peak.Load() {
+	}
+}
+
 // Serve writes lines to every client of ln, with the clock slide that slide returns, until ln is
 // closed. It then disconnects the clients, and returns once all of them are.
 func Serve(ln net.Listener, slide func() time.Duration) error {
 	closed := make(chan struct{})
-	var clients sync.WaitGroup
+	var group sync.WaitGroup
 	defer func() {
 		close(closed)
-		clients.Wait()
+		group.Wait()
 	}()
 	for {
 		conn, err := ln.Accept()
@@ -64,7 +85,12 @@ func Serve(ln net.Listener, slide func() time.Duration) error {
 		} else if err != nil {
 			return err
 		}
-		clients.Go(func() { stream(conn, slide, closed) })
+		connect()
+		group.Go(func() {
+			defer clients.connected.Add(-1)
+			defer diagnostics.Recover("writing to a client of the named pipe", nil)
+			stream(conn, slide, closed)
+		})
 	}
 }
 

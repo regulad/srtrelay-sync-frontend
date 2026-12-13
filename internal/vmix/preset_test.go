@@ -119,12 +119,12 @@ func TestAdopt(t *testing.T) {
 		adopted = append(adopted, x.Input.Title+"="+x.Source)
 	}
 	for _, x := range a.Skipped {
-		skipped = append(skipped, x.Input.Title)
+		skipped = append(skipped, x.Input.Title+"="+x.Code)
 	}
 	if want := []string{"a=cam4", "a again=cam4", "known=cam1", "new=cam5"}; !reflect.DeepEqual(adopted, want) {
 		t.Errorf("adopted %q, want %q", adopted, want)
 	}
-	if want := []string{"listener", "secret", "relay"}; !reflect.DeepEqual(skipped, want) {
+	if want := []string{"listener=listener", "secret=passphrase", "relay=calls_relay"}; !reflect.DeepEqual(skipped, want) {
 		t.Errorf("skipped %q, want %q", skipped, want)
 	}
 	wantDoc := settings.Document{ClockSlide: -3, Sources: []settings.Source{

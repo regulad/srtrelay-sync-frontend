@@ -169,6 +169,15 @@ func TestEngine(t *testing.T) {
 	if got := e.Statuses()[0].Receivers; got != 1 {
 		t.Errorf("the untimed stream's receivers: %d, want 1", got)
 	}
+
+	// What the usage statistics count of the run.
+	usage := e.Usage()
+	if u := usage[0]; u.Calls != 1 || u.Drops != 0 || u.MaxReceivers != 1 || u.Panicked {
+		t.Errorf("the untimed source's usage: %+v", u)
+	}
+	if u := usage[1]; u.Calls != 1 || u.Drops < 2 || u.State != "dropped" || !u.HasDelay || u.MaxDelay < time.Hour {
+		t.Errorf("the dropped source's usage: %+v", u)
+	}
 }
 
 func TestStartRefusesTakenPort(t *testing.T) {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"regexp"
 	"testing"
@@ -16,25 +15,15 @@ var dateVersion = regexp.MustCompile(`^(\d{4})\.([1-9]|1[0-2])\.([1-9]|[12]\d|3[
 // string: FileVersion the same, and the fixed versions the same numbers, with the same day's
 // release as the fourth, 0 for the first.
 func TestVersion(t *testing.T) {
-	data, err := os.ReadFile("winres/winres.json")
+	resource, err := readVersionResource()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var resources struct {
-		Version map[string]map[string]struct {
-			Fixed struct {
-				File    string `json:"file_version"`
-				Product string `json:"product_version"`
-			} `json:"fixed"`
-			Info map[string]map[string]string `json:"info"`
-		} `json:"RT_VERSION"`
-	}
-	if err := json.Unmarshal(data, &resources); err != nil {
-		t.Fatal(err)
-	}
-	version := resources.Version["#1"]["0000"]
-	strings := version.Info["0409"]
+	strings := resource.Info["0409"]
 	product := strings["ProductVersion"]
+	if version() != product {
+		t.Errorf("version() is %q, not ProductVersion %q", version(), product)
+	}
 	m := dateVersion.FindStringSubmatch(product)
 	if m == nil {
 		t.Fatalf("ProductVersion %q isn't YYYY.M.D or YYYY.M.D_N", product)
@@ -47,8 +36,8 @@ func TestVersion(t *testing.T) {
 		release = "0"
 	}
 	fixed := m[1] + "." + m[2] + "." + m[3] + "." + release
-	if version.Fixed.Product != fixed || version.Fixed.File != fixed {
-		t.Errorf("fixed versions %q and %q, want %q for %q", version.Fixed.Product, version.Fixed.File, fixed, product)
+	if resource.Fixed.Product != fixed || resource.Fixed.File != fixed {
+		t.Errorf("fixed versions %q and %q, want %q for %q", resource.Fixed.Product, resource.Fixed.File, fixed, product)
 	}
 }
 

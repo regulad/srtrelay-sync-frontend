@@ -12,7 +12,10 @@
 //! unless `--no-build` says it's built already:
 //! - the frontend, `srtrelay-sync-frontend.exe`, as CI does
 //!   (`.github/workflows/check.yml`): `go generate ./...`, then `go build`
-//!   with `GOAMD64=v3` and `-H windowsgui`, into `target/msi/frontend`;
+//!   with `GOAMD64=v3` and `-H windowsgui`, into `target/msi/frontend`. Its
+//!   diagnostics send only where the build's environment has
+//!   `SRTRELAY_SYNC_FRONTEND_DSN`, which the release's build gets from GitHub,
+//!   and name a tag's build `production` ([`frontend_ldflags`]);
 //! - the custom actions' DLL (`crates/srtrelay-sync-frontend-msi-ca`), for
 //!   `x86_64-pc-windows-msvc` with the C runtime linked in and no `target-cpu`
 //!   (`CARGO_ENCODED_RUSTFLAGS`, which replaces `.cargo/config.toml`'s
@@ -470,12 +473,19 @@ fn versions_of(exe: &Path) -> Result<(String, String)> {
     Ok((version, product_version))
 }
 
+/// Whether this is a tag's build on GitHub, a release's.
+fn tagged() -> bool {
+    std::env::var("GITHUB_REF_TYPE").is_ok_and(|t| t == "tag")
+}
+
 /// The release every diagnostic event names, as ChronoTV's: the frontend's
 /// version, with `+<commit>` for any build but a tag's on GitHub (or one
 /// outside git), and `production` for a tag's build, `development` for any
-/// other.
+/// other. The frontend names its own release the same way, from its version
+/// resource and the commit Go's build records (`Release` in
+/// `internal/diagnostics`).
 fn release(root: &Path, version: &str) -> (String, &'static str) {
-    let tagged = std::env::var("GITHUB_REF_TYPE").is_ok_and(|t| t == "tag");
+    let tagged = tagged();
     let commit = Command::new("git")
         .args(["rev-parse", "--short=12", "HEAD"])
         .current_dir(root)
@@ -501,11 +511,34 @@ fn run(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-/// Builds the frontend into `exe`, as CI does.
+/// The frontend's diagnostics, whose variables the build sets.
+const DIAGNOSTICS_PACKAGE: &str = "github.com/regulad/srtrelay-sync-frontend/internal/diagnostics";
+
+/// The frontend's linker flags: a GUI program's, and, where the build's
+/// environment gives a DSN, as a release's does, the frontend's diagnostics'
+/// DSN, with the environment `production` for a tag's build (AGENTS.md,
+/// "Diagnostics"). A DSN only lets a client send events, so it isn't a
+/// secret.
+fn frontend_ldflags(dsn: Option<&str>, tagged: bool) -> String {
+    let mut flags = String::from("-H windowsgui");
+    if let Some(dsn) = dsn.filter(|dsn| !dsn.is_empty()) {
+        flags += &format!(" -X {DIAGNOSTICS_PACKAGE}.dsn={dsn}");
+    }
+    if tagged {
+        flags += &format!(" -X {DIAGNOSTICS_PACKAGE}.environment=production");
+    }
+    flags
+}
+
+/// Builds the frontend into `exe`, as CI does, with the diagnostics' DSN
+/// where `SRTRELAY_SYNC_FRONTEND_DSN` gives one.
 fn build_frontend(root: &Path, exe: &Path) -> Result<()> {
     run(Command::new("go").args(["generate", "./..."]).current_dir(root))?;
+    let dsn = std::env::var("SRTRELAY_SYNC_FRONTEND_DSN").ok();
     run(Command::new("go")
-        .args(["build", "-trimpath", "-ldflags", "-H windowsgui", "-o"])
+        .args(["build", "-trimpath", "-ldflags"])
+        .arg(frontend_ldflags(dsn.as_deref(), tagged()))
+        .arg("-o")
         .arg(exe)
         .arg("./cmd/srtrelay-sync-frontend")
         .env("GOOS", "windows")
@@ -831,5 +864,23 @@ mod tests {
     #[test]
     fn the_package_is_named_by_its_version() {
         assert_eq!(package_name("2026.12.13_1"), "srtrelay-sync-frontend-2026.12.13_1-x64.msi");
+    }
+
+    /// A build without a DSN gives the frontend none, and a release's gives
+    /// it the DSN and `production`, to the variables the diagnostics define.
+    #[test]
+    fn the_frontend_gets_the_dsn_from_the_build() {
+        assert_eq!(frontend_ldflags(None, false), "-H windowsgui");
+        assert_eq!(frontend_ldflags(Some(""), false), "-H windowsgui");
+        assert_eq!(
+            frontend_ldflags(Some("https://key@o1.ingest.sentry.io/2"), true),
+            format!(
+                "-H windowsgui -X {DIAGNOSTICS_PACKAGE}.dsn=https://key@o1.ingest.sentry.io/2 \
+                 -X {DIAGNOSTICS_PACKAGE}.environment=production"
+            )
+        );
+        let diagnostics = std::fs::read_to_string(root().join("internal/diagnostics/diagnostics.go")).unwrap();
+        assert!(diagnostics.contains("\nvar dsn string\n"));
+        assert!(diagnostics.contains("\nvar environment = \"development\"\n"));
     }
 }

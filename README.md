@@ -143,11 +143,11 @@ srtrelay, it doesn't support SRT's encryption.
 
 ## Privacy
 
-srtrelay-sync-frontend sends nothing. The installer of its releases sends
-crash reports and diagnostics to Sentry, with roughly where each came from
-(its city, region, and country) and nothing else that identifies you; one
-built from source sends none. [PRIVACY.md](./PRIVACY.md) says what's sent,
-and how to turn it off with `DO_NOT_TRACK`.
+srtrelay-sync-frontend's releases, the frontend and its installer, send
+crash reports, errors, and usage statistics to Sentry, with roughly where
+each came from (its city, region, and country) and nothing else that
+identifies you; a build from source sends none. [PRIVACY.md](./PRIVACY.md)
+says what's sent, and how to turn it off with `DO_NOT_TRACK`.
 
 ## LLM usage
 

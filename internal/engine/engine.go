@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/regulad/srtrelay-sync-frontend/internal/diagnostics"
 	"github.com/voc/srtrelay/auth"
 	"github.com/voc/srtrelay/relay"
 	"github.com/voc/srtrelay/srt"
@@ -139,6 +140,7 @@ func Start(cfg Config) (*Engine, error) {
 	e.done.Add(1)
 	go func() {
 		defer e.done.Done()
+		defer diagnostics.Recover("srtrelay's alignment", nil)
 		manager.Run(ctx)
 	}()
 	for _, source := range cfg.Sources {
@@ -147,6 +149,8 @@ func Start(cfg Config) (*Engine, error) {
 		e.done.Add(1)
 		go func() {
 			defer e.done.Done()
+			// A panic stops this source alone.
+			defer diagnostics.Recover("calling a source", c.panicked)
 			c.run(ctx)
 		}()
 	}
@@ -201,6 +205,19 @@ func (e *Engine) Statuses() []Status {
 		}
 		statuses[i] = c.status(st)
 		statuses[i].Receivers = receivers[c.source.Name]
+		c.seeReceivers(statuses[i].Receivers)
 	}
 	return statuses
+}
+
+// Usage reports every source's run so far, in the order of the Config. Its delays, states and
+// receivers are what Statuses saw, which the window calls for twice a second.
+func (e *Engine) Usage() []Usage {
+	usage := make([]Usage, len(e.callers))
+	for i, c := range e.callers {
+		c.mu.Lock()
+		usage[i] = c.usage
+		c.mu.Unlock()
+	}
+	return usage
 }

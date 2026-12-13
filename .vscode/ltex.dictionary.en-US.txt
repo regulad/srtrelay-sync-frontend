@@ -10,9 +10,11 @@ filtergraphs
 FOLDERID
 Fonticons
 GOROOT
+goroutine
 gosrt
 iswspace
 keywrap
+ldflags
 libavfilter
 libomt
 LocalService

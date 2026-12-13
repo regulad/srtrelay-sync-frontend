@@ -87,6 +87,7 @@ func TestServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	served := make(chan error, 1)
+	acceptedBefore, _ := Clients()
 	go func() { served <- Serve(ln, func() time.Duration { return -2 * time.Second }) }()
 
 	if second, err := listen(path); err == nil {
@@ -108,6 +109,10 @@ func TestServe(t *testing.T) {
 			}
 			last = got
 		}
+	}
+	// The usage statistics count both, and both at once.
+	if accepted, peak := Clients(); accepted-acceptedBefore != 2 || peak != 2 {
+		t.Errorf("Clients counted %d accepted and %d at once, want 2 and 2", accepted-acceptedBefore, peak)
 	}
 
 	// A client that stops reading is disconnected, and reads no line older than writeTimeout.

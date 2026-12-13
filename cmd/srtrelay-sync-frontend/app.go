@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/regulad/srtrelay-sync-frontend/internal/diagnostics"
 	"github.com/regulad/srtrelay-sync-frontend/internal/engine"
 	"github.com/regulad/srtrelay-sync-frontend/internal/pipe"
 	"github.com/regulad/srtrelay-sync-frontend/internal/settings"
@@ -42,6 +43,11 @@ type app struct {
 	file  string
 	saved settings.Document
 
+	// usage is the running sources' transaction, and pipeAccepted how many clients the pipe had
+	// accepted as they started. Only the UI thread touches these too.
+	usage        *diagnostics.Transaction
+	pipeAccepted int64
+
 	// mu guards what the pipe's goroutine reads too.
 	mu     sync.Mutex
 	engine *engine.Engine
@@ -76,7 +82,8 @@ func (r *row) showRelayStreamID() {
 	r.relay.SetText(id)
 }
 
-func runApp(show, quit windows.Handle) error {
+// runApp runs the window and the tray until the frontend quits, and ends run as it has started.
+func runApp(show, quit windows.Handle, run *diagnostics.Transaction) error {
 	s, err := settings.Load()
 	if err != nil {
 		slog.Warn("couldn't read the settings, starting from the defaults", "error", err)
@@ -93,6 +100,8 @@ func runApp(show, quit windows.Handle) error {
 	}
 	ln, err := pipe.Listen()
 	if err != nil {
+		run.Set("outcome", "pipe_taken")
+		run.End(diagnostics.FailedPrecondition)
 		return fmt.Errorf("another program holds %s, so this one can't start: %w", pipe.Path, err)
 	}
 	defer ln.Close()
@@ -115,21 +124,31 @@ func runApp(show, quit windows.Handle) error {
 	defer a.tray.Dispose()
 
 	go func() {
+		defer diagnostics.Recover("serving the named pipe", nil)
 		if err := pipe.Serve(ln, a.currentSlide); err != nil {
 			slog.Error("the named pipe stopped", "error", err)
 		}
 	}()
-	go a.watch(show, quit)
+	go func() {
+		defer diagnostics.Recover("waiting on the named events", nil)
+		a.watch(show, quit)
+	}()
 	ticker := time.NewTicker(refreshInterval)
 	defer ticker.Stop()
 	go func() {
+		defer diagnostics.Recover("showing the sources' statuses", nil)
 		for range ticker.C {
 			a.mw.Synchronize(a.refresh)
 		}
 	}()
 
+	opened := "untitled"
+	if file != "" {
+		opened = "file"
+	}
 	switch {
 	case openErr != nil:
+		opened = "untitled_after_error"
 		a.showWindow()
 		walk.MsgBox(a.mw, title, fmt.Sprintf("Couldn't open %s, which was open when %s last closed: %v.\n\n"+
 			"Untitled is open instead.", s.File, title, openErr), walk.MsgBoxIconWarning)
@@ -139,6 +158,11 @@ func runApp(show, quit windows.Handle) error {
 	default:
 		a.showWindow()
 	}
+	run.Set("outcome", "started")
+	run.Set("document", opened)
+	run.Set("sources", len(doc.Sources))
+	run.Set("window_shown", a.mw.Visible())
+	run.End(diagnostics.OK)
 	application.Run()
 	a.stop()
 	return nil
@@ -472,10 +496,16 @@ func (a *app) restart() {
 	a.start(d)
 }
 
-// start runs the document's sources, after stopping those that run.
+// start runs the document's sources, after stopping those that run. Each run of the sources is
+// one of the usage statistics (AGENTS.md, "Diagnostics"), which stop ends.
 func (a *app) start(d settings.Document) {
 	a.stop()
 	clear(a.late)
+	a.usage = diagnostics.Begin("sources", "relay.sources")
+	a.usage.Set("sources", len(d.Sources))
+	a.usage.Set("clock.slide_ms", d.Slide().Milliseconds())
+	// Clients also starts the pipe's peak again.
+	a.pipeAccepted, _ = pipe.Clients()
 	e, err := engine.Start(d.Config())
 	a.mu.Lock()
 	a.engine, a.slide = e, d.Slide()
@@ -483,6 +513,8 @@ func (a *app) start(d settings.Document) {
 	a.startErr = err
 	if err != nil {
 		slog.Error("starting", "error", err)
+		a.usage.End(diagnostics.FailedPrecondition)
+		a.usage = nil
 		a.tray.ShowError(title, "Couldn't start: "+err.Error())
 		a.showWindow()
 	} else {
@@ -506,7 +538,48 @@ func (a *app) stop() {
 	a.mu.Unlock()
 	if e != nil {
 		e.Stop()
+		a.endUsage(e)
 	}
+}
+
+// endUsage ends the stopped sources' transaction with what their run counted, as ChronoTV's plugin
+// ends an output's (finish_transaction() in its hook.rs), in the sources' order. Delays are in the
+// clock slide's sign, as the window shows them, and those not known are null.
+func (a *app) endUsage(e *engine.Engine) {
+	t := a.usage
+	a.usage = nil
+	usage := e.Usage()
+	calls, dialFailures, drops, refusals, hangups := make([]int, len(usage)), make([]int, len(usage)),
+		make([]int, len(usage)), make([]int, len(usage)), make([]int, len(usage))
+	delays, maxDelays, states, receivers := make([]any, len(usage)), make([]any, len(usage)),
+		make([]string, len(usage)), make([]int, len(usage))
+	status := diagnostics.OK
+	for i, u := range usage {
+		calls[i], dialFailures[i], drops[i], refusals[i], hangups[i] = u.Calls, u.DialFailures, u.Drops, u.Refusals, u.Hangups
+		if u.HasDelay {
+			delays[i], maxDelays[i] = -u.Delay.Milliseconds(), -u.MaxDelay.Milliseconds()
+		}
+		states[i], receivers[i] = u.State, u.MaxReceivers
+		if u.State == "" {
+			states[i] = "disconnected"
+		}
+		if u.Panicked {
+			states[i], status = "panicked", diagnostics.InternalError
+		}
+	}
+	t.Set("source.calls", calls)
+	t.Set("source.dial_failures", dialFailures)
+	t.Set("source.drops", drops)
+	t.Set("source.refusals", refusals)
+	t.Set("source.hangups", hangups)
+	t.Set("source.delay_ms", delays)
+	t.Set("source.delay_max_ms", maxDelays)
+	t.Set("source.state", states)
+	t.Set("source.receivers_max", receivers)
+	accepted, peak := pipe.Clients()
+	t.Set("pipe.clients", accepted-a.pipeAccepted)
+	t.Set("pipe.clients_max", peak)
+	t.End(status)
 }
 
 // showSlideNotice says, beside the clock slide, when the sources run at a slide other than the one

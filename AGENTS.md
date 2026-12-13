@@ -254,20 +254,24 @@ project.
   - `internal/pipe` is the named pipe.
   - `internal/settings` keeps documents, in sources files, and
     `settings.toml` in `%LOCALAPPDATA%\srtrelay-sync-frontend`, where the
-    log is too (`log.txt`, and the last run's `log.old.txt`).
-    `settings.toml` names the file open when the frontend last closed, and
-    holds Untitled at its top level, where the sources were before the
-    frontend opened files.
+    log is too (`log.txt`, and the last run's `log.old.txt`), and what Go
+    writes as the frontend crashes (`crash.txt`, and the last run's
+    `crash.old.txt`). `settings.toml` names the file open when the frontend
+    last closed, and holds Untitled at its top level, where the sources were
+    before the frontend opened files.
   - `internal/vmix` reads vMix's presets' SRT inputs, points them
     elsewhere, and asks vMix's API which preset it has loaded.
   - `internal/files` writes a file whole, through a file beside it.
+  - `internal/diagnostics` reports to Sentry (The frontend's diagnostics,
+    below).
 - **Build it** with `go generate ./...`, then
   `go build -ldflags "-H windowsgui" ./cmd/srtrelay-sync-frontend`, with
   `GOAMD64=v3`, as CI does (`.github/workflows/check.yml`). `go generate`
   draws the icons (below), then builds them, the manifest walk needs
   (Common Controls 6, per-monitor DPI awareness) and the version resource,
   from `winres/winres.json`, with `go-winres`, a tool of `go.mod`, into
-  `rsrc_windows_amd64.syso`, which git ignores.
+  `rsrc_windows_amd64.syso`, which git ignores. Such a build sends nothing:
+  only the installer's builder gives one a DSN (below).
 - **The icon is Font Awesome Free's `arrow-down-up-lock`,** as Parker chose
   it, under CC BY 4.0: `README.md` gives the attribution, and the window's
   footer links it. `icons/arrow-down-up-lock.svg` is Font Awesome's file
@@ -365,6 +369,63 @@ project.
     `icons/` measures where the path is inked, centers the icons on that,
     and gives `app.svg` that as its `viewBox`.
 
+## Diagnostics
+
+The installer's own diagnostics are under The installer, below.
+
+- **The frontend reports to Sentry as ChronoTV's plugin does,** as Parker
+  decided: its crashes, its errors, its usage, this computer and its clock,
+  which `PRIVACY.md` describes for the operator, through `sentry-go`, in
+  `internal/diagnostics`. Only a build with a DSN sends anything: the
+  installer's builder sets `diagnostics.dsn` with `-X` from
+  `SRTRELAY_SYNC_FRONTEND_DSN` in its environment, which a release's build
+  gets from a GitHub Actions variable that `regulad/homelab` declares, and
+  `diagnostics.environment` to `production` for a tag's build on GitHub
+  (`frontend_ldflags`). `DO_NOT_TRACK` turns it off. Events name the
+  release as the installer's do, from the version resource and the commit
+  Go's build records.
+- **Nothing it sends identifies the operator.** The user is `anonymous`,
+  and `scrub` clears `server_name`, which sentry-go fills with the
+  computer's name. Sentry's logs and metrics, which carry that name too,
+  stay off. The frontend's own log records go with their messages, an error
+  as an event and anything at Info or Warn as a breadcrumb, and with only
+  their attributes that are numbers, durations or booleans, since its
+  strings and errors hold paths, hosts, and stream IDs (`Handler`). So a
+  message the frontend logs is constant text, and what varies goes in its
+  attributes. srtrelay's records stay in the log, since it formats
+  addresses into some of its messages, but for its clock check's
+  (`timesync.CheckClock`), which set the `clock` context and tags.
+- **Its usage statistics are transactions,** as a workaround for
+  https://github.com/getsentry/sentry-go/issues/360: sentry-go has no
+  sessions (release health), which ChronoTV's plugin sends through
+  sentry-native. Each is one transaction, which ends with a status and
+  holds its counts in its data:
+  - `run` (`app.run`), each run, which `runApp` ends once the window is
+    made rather than as the frontend quits, since Windows ends the frontend
+    without its quitting as it shuts down: neither the frontend nor walk
+    handles `WM_ENDSESSION` (The installer, below). It says whether the run
+    before crashed.
+  - `sources` (`relay.sources`), each run of the sources, from
+    Start/Restart to their stop, with each source's counts from the engine
+    (`engine.Usage`) and the pipe's clients (`pipe.Clients`). One still
+    running as Windows shuts down is lost.
+  - `adopt` (`vmix.adopt`), each adoption, with why each input it left
+    alone was left (`vmix.Skipped`).
+- **A crash is reported at the next start.** Go writes what it prints as
+  the frontend crashes to `crash.txt` (`debug.SetCrashOutput`), which each
+  start moves to `crash.old.txt`, and reports where it isn't blank: the
+  crashing goroutine's stack, read with `maruel/panicparse`, timed at the
+  file's last write. A panic's value goes only where it's a runtime error,
+  since another may hold anything (`crashMessage`). Frames of `main` and of
+  the module's own packages are in-app (`ours`).
+- **A panic stops only its task,** as ChronoTV's guard does, as Parker
+  decided: every goroutine the frontend starts defers `diagnostics.Recover`,
+  which logs and reports the panic, then tells the task's owner. A caller
+  that panics leaves its source stopped, with an error that says
+  Start/Restart calls it again, and its `sources` transaction ends as an
+  internal error. A panic on walk's thread, the window's, still crashes the
+  frontend.
+
 ## The installer
 
 - **`installer/` builds the MSI** on `regulad/fe-msi-kit`, as ChronoTV's
@@ -411,7 +472,7 @@ project.
   `DO_NOT_TRACK` turns it off (`PRIVACY.md`). Events name the release
   `srtrelay-sync-frontend@<version>`, with `+<commit>` and the environment
   `development` for any build but a tag's on GitHub, whose environment is
-  `production`. The frontend sends nothing.
+  `production`. The frontend's own diagnostics are above (Diagnostics).
 - **The notices** are cargo-about's for the custom actions' crates
   (`about.toml`), the C that sentry-native compiles in, go-licenses' for the
   frontend's Go modules (a tool of `go.mod`), Go's own license, and Font

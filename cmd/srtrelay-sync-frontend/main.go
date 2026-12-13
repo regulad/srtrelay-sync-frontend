@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/regulad/srtrelay-sync-frontend/internal/diagnostics"
 	"github.com/regulad/srtrelay-sync-frontend/internal/settings"
 	"github.com/tailscale/walk"
 	"github.com/voc/srtrelay/timesync"
@@ -40,6 +41,8 @@ func main() {
 	}
 	if err := run(); err != nil {
 		slog.Error("exiting", "error", err)
+		// Sends the error, which os.Exit wouldn't wait for.
+		diagnostics.Stop()
 		walk.MsgBox(nil, "srtrelay-sync-frontend", err.Error(), walk.MsgBoxIconError)
 		os.Exit(1)
 	}
@@ -92,27 +95,39 @@ func run() error {
 	}
 	defer windows.CloseHandle(quit)
 
-	if err := setUpLog(); err != nil {
+	dir, err := setUpLog()
+	if err != nil {
 		return err
 	}
+	crashed := diagnostics.Start(diagnostics.Options{Version: version(), Dir: dir})
+	defer diagnostics.Stop()
+	// This run, one of the usage statistics (AGENTS.md, "Diagnostics"), which runApp ends as the
+	// frontend has started. It's sent then, not as the frontend quits, since Windows ends the
+	// frontend without its quitting as it shuts down.
+	run := diagnostics.Begin("run", "app.run")
+	run.Set("crashed_before", crashed)
+	// After diagnostics start, so that the clock's state goes with what they send.
 	timesync.CheckClock()
-	return runApp(show, quit)
+	err = runApp(show, quit, run)
+	run.End(diagnostics.InternalError)
+	return err
 }
 
 // setUpLog writes the log to log.txt in the frontend's folder, keeping the last run's as
-// log.old.txt.
-func setUpLog() error {
+// log.old.txt, and returns the folder.
+func setUpLog() (string, error) {
 	dir, err := settings.Dir()
 	if err != nil {
-		return fmt.Errorf("making the frontend's folder: %w", err)
+		return "", fmt.Errorf("making the frontend's folder: %w", err)
 	}
 	p := filepath.Join(dir, "log.txt")
 	os.Rename(p, filepath.Join(dir, "log.old.txt"))
 	f, err := os.Create(p)
 	if err != nil {
-		return fmt.Errorf("opening the log: %w", err)
+		return "", fmt.Errorf("opening the log: %w", err)
 	}
-	// The log package, which srtrelay also logs through, writes through this handler too.
-	slog.SetDefault(slog.New(slog.NewTextHandler(f, nil)))
-	return nil
+	// The log package, which srtrelay also logs through, writes through this handler too, and
+	// diagnostics report what the frontend itself logs.
+	slog.SetDefault(slog.New(diagnostics.Handler(slog.NewTextHandler(f, nil))))
+	return dir, nil
 }
