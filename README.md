@@ -8,7 +8,7 @@ the same instant. Other programs on the machine can read that time from it.
 > This project is intended as a workaround for those that rely on vMix in
 > their productions and are not at liberty to use a more extensible piece of
 > switching software, like OBS, instead. It works at publishing time against
-> vMix 30 and Windows 11 26300.10248, but long-term support is not
+> vMix 30.0.0.38 and Windows 11 26300.10248, but long-term support is not
 > guaranteed.
 
 > Consider [OBS](https://obsproject.com/) with
@@ -25,14 +25,27 @@ srtrelay-sync-frontend runs in the tray: click its icon to open its window.
    Source Stream ID. A source is named `cam1`, `cam2`, and so on, by its
    place in the list, unless you name it.
 3. Press Start/Restart, and again after any change, which only it
-   applies. Each source then shows its delay, and how many inputs play it,
-   as `aligned: delay of -1.6 s; 1 caller connected`.
+   applies, and which saves the sources. Each source then shows its delay,
+   and how many inputs play it, as
+   `aligned: delay of -1.6 s; 1 caller connected`.
 4. In vMix, add each source with Add Input, Stream / SRT: Stream Type
    `SRT (Caller)`, Hostname `127.0.0.1`, Port `1337`, Latency `120`, and
    as its Stream ID, the source's Relay Stream ID, `play/` and its name.
    Turn off Use Hardware Decoder for an input that Instant Replay records.
 
 Closing the window leaves it running in the tray.
+
+File saves the clock slide and the sources to a `.srtsf.toml` file, and
+opens one. srtrelay-sync-frontend opens the file that was open when it last
+closed, and starts its sources.
+
+Tools, Adopt SRT callers does step 4 for a preset that vMix 30.0.0.38 saved,
+whose SRT inputs call your sources. It adds each input's source, points the
+input at srtrelay-sync-frontend, saves the preset, keeping the one it
+replaced beside it as `<name>.bak.vmix`, and starts the sources. Nothing
+changes while vMix has the preset open, or while vMix runs and its
+[Web Controller](https://www.vmix.com/help29/WebController.html) doesn't
+answer on port 8088.
 
 A client of the named pipe `\\.\pipe\srtrelay-sync-frontend` stays
 connected, and reads 60 lines a second: this computer's time and the clock

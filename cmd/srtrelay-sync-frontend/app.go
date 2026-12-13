@@ -37,6 +37,11 @@ type app struct {
 	late     map[string]bool
 	startErr error
 
+	// The open document: its sources file, empty while Untitled is open, and the document as that
+	// file, or settings.toml for Untitled, holds it. Only the UI thread touches these too.
+	file  string
+	saved settings.Document
+
 	// mu guards what the pipe's goroutine reads too.
 	mu     sync.Mutex
 	engine *engine.Engine
@@ -76,6 +81,16 @@ func runApp(show, quit windows.Handle) error {
 	if err != nil {
 		slog.Warn("couldn't read the settings, starting from the defaults", "error", err)
 	}
+	// The document open when the frontend last closed: its sources file, or Untitled.
+	doc, file := s.Untitled, ""
+	var openErr error
+	if s.File != "" {
+		if doc, openErr = settings.LoadDocument(s.File); openErr == nil {
+			file = s.File
+		} else {
+			slog.Warn("couldn't open the sources file open when the frontend last closed", "file", s.File, "error", openErr)
+		}
+	}
 	ln, err := pipe.Listen()
 	if err != nil {
 		return fmt.Errorf("another program holds %s, so this one can't start: %w", pipe.Path, err)
@@ -86,11 +101,11 @@ func runApp(show, quit windows.Handle) error {
 	if err != nil {
 		return err
 	}
-	a := &app{slide: s.Slide(), late: map[string]bool{}}
+	a := &app{slide: doc.Slide(), late: map[string]bool{}, file: file, saved: doc}
 	if err := a.createIcons(); err != nil {
 		return err
 	}
-	if err := a.createWindow(s); err != nil {
+	if err := a.createWindow(doc); err != nil {
 		return err
 	}
 	defer a.mw.Dispose()
@@ -113,9 +128,15 @@ func runApp(show, quit windows.Handle) error {
 		}
 	}()
 
-	if len(s.Sources) > 0 {
-		a.start(s.Named())
-	} else {
+	switch {
+	case openErr != nil:
+		a.showWindow()
+		walk.MsgBox(a.mw, title, fmt.Sprintf("Couldn't open %s, which was open when %s last closed: %v.\n\n"+
+			"Untitled is open instead.", s.File, title, openErr), walk.MsgBoxIconWarning)
+	case len(doc.Sources) > 0:
+		// Its sources start as it opens, as Parker decided.
+		a.start(doc.Named())
+	default:
 		a.showWindow()
 	}
 	application.Run()
@@ -154,7 +175,7 @@ func (a *app) showWindow() {
 	a.mw.BringToTop()
 }
 
-func (a *app) createWindow(s settings.Settings) error {
+func (a *app) createWindow(doc settings.Document) error {
 	vmixField := func(name, value string) []Widget {
 		return []Widget{
 			Label{Text: name},
@@ -166,7 +187,7 @@ func (a *app) createWindow(s settings.Settings) error {
 	vmix := []Widget{
 		Label{Text: "Stream Type"}, Label{Text: "SRT (Caller)", ColumnSpan: 3},
 	}
-	vmix = append(vmix, vmixField("Hostname", "127.0.0.1")...)
+	vmix = append(vmix, vmixField("Hostname", engine.Hostname)...)
 	vmix = append(vmix, vmixField("Port", strconv.Itoa(engine.Port))...)
 	vmix = append(vmix, vmixField("Latency", strconv.Itoa(engine.LatencyMs))...)
 	vmix = append(vmix,
@@ -182,7 +203,26 @@ func (a *app) createWindow(s settings.Settings) error {
 		MinSize: Size{Width: 820, Height: 600},
 		Size:    Size{Width: 900, Height: 760},
 		Visible: false,
-		Layout:  VBox{},
+		MenuItems: []MenuItem{
+			Menu{
+				Text: "&File",
+				Items: []MenuItem{
+					Action{Text: "&New", Shortcut: Shortcut{Modifiers: walk.ModControl, Key: walk.KeyN}, OnTriggered: a.newDocument},
+					Action{Text: "&Open...", Shortcut: Shortcut{Modifiers: walk.ModControl, Key: walk.KeyO}, OnTriggered: a.open},
+					Action{Text: "&Save", Shortcut: Shortcut{Modifiers: walk.ModControl, Key: walk.KeyS},
+						OnTriggered: func() { a.save() }},
+					Action{Text: "Save &As...", Shortcut: Shortcut{Modifiers: walk.ModControl | walk.ModShift, Key: walk.KeyS},
+						OnTriggered: func() { a.saveAs() }},
+					Separator{},
+					Action{Text: "&Quit", OnTriggered: a.quit},
+				},
+			},
+			Menu{
+				Text:  "&Tools",
+				Items: []MenuItem{Action{Text: "&Adopt SRT callers...", OnTriggered: a.adopt}},
+			},
+		},
+		Layout: VBox{},
 		Children: []Widget{
 			// A TextLabel, which walk sizes by its text's height at its width: a Label of several
 			// lines is sized too short, and clipped.
@@ -191,8 +231,11 @@ func (a *app) createWindow(s settings.Settings) error {
 				"1. Set the clock slide, how far behind real time vMix gets the frames.\n" +
 				"2. Add each source: its Hostname, Port, and Source Stream ID, as you'd add it to vMix, and its " +
 				"name, which is cam1, cam2, and so on unless you give it one.\n" +
-				"3. Press Start/Restart, and again after any change, which only it applies.\n" +
+				"3. Press Start/Restart, and again after any change, which only it applies. It saves them too.\n" +
 				"4. In vMix, add an SRT input for each source, as the box at the bottom says.\n\n" +
+				"File saves the clock slide and the sources to a file, and opens one: the file open as " + title +
+				" closes opens again as it starts. Tools, Adopt SRT callers takes the SRT inputs that call " +
+				"sources in a vMix preset you choose, adds those sources here, and points the inputs here.\n\n" +
 				"A source whose delay is beyond the clock slide is late: slide the clock further back."},
 			Composite{
 				Layout: HBox{MarginsZero: true},
@@ -204,7 +247,7 @@ func (a *app) createWindow(s settings.Settings) error {
 						Increment:      0.1,
 						MinValue:       engine.MaxSlide.Seconds(),
 						MaxValue:       -0.1,
-						Value:          s.Slide().Seconds(),
+						Value:          doc.Slide().Seconds(),
 						Suffix:         " s",
 						MinSize:        Size{Width: 110},
 						MaxSize:        Size{Width: 110},
@@ -286,7 +329,11 @@ func (a *app) createWindow(s settings.Settings) error {
 		*canceled = true
 		a.mw.Hide()
 	})
-	return a.buildRows(s.Sources)
+	if err := a.buildRows(doc.Sources); err != nil {
+		return err
+	}
+	a.showTitle()
+	return nil
 }
 
 // dialogNavigation gives a window a dialog's keyboard navigation: Tab, the arrow keys and
@@ -363,18 +410,26 @@ func (a *app) buildRows(sources []settings.Source) error {
 	return nil
 }
 
-// edited is the settings as the window shows them.
-func (a *app) edited() settings.Settings {
-	s := settings.Settings{ClockSlide: a.slideEdit.Value()}
+// edited is the document as the window shows it.
+func (a *app) edited() settings.Document {
+	d := settings.Document{ClockSlide: a.slideEdit.Value()}
 	for _, r := range a.rows {
-		s.Sources = append(s.Sources, settings.Source{
+		d.Sources = append(d.Sources, settings.Source{
 			Name:     r.name.Text(),
 			Hostname: r.hostname.Text(),
 			Port:     uint16(r.port.Value()),
 			StreamID: r.streamID.Text(),
 		})
 	}
-	return s
+	return d
+}
+
+// show shows the document in the window.
+func (a *app) show(d settings.Document) {
+	a.slideEdit.SetValue(d.Slide().Seconds())
+	if err := a.buildRows(d.Sources); err != nil {
+		slog.Error("showing the sources", "error", err)
+	}
 }
 
 func (a *app) addRow() {
@@ -396,31 +451,31 @@ func (a *app) removeRow() {
 	}
 }
 
-// restart saves the settings as the window shows them, a source without a name taking its slot's,
-// and runs the sources again.
+// restart saves the document as the window shows it, a source without a name taking its slot's,
+// where the open document is kept, and runs its sources again.
 func (a *app) restart() {
-	s := a.edited().Named()
-	if err := engine.Validate(s.Config()); err != nil {
+	d := a.edited().Named()
+	if err := engine.Validate(d.Config()); err != nil {
 		walk.MsgBox(a.mw, title, err.Error(), walk.MsgBoxIconWarning)
 		return
 	}
-	if err := settings.Save(s); err != nil {
-		walk.MsgBox(a.mw, title, "Couldn't save the settings: "+err.Error(), walk.MsgBoxIconError)
+	if err := a.keep(d); err != nil {
+		walk.MsgBox(a.mw, title, "Couldn't save the sources: "+err.Error(), walk.MsgBoxIconError)
 		return
 	}
 	for i, r := range a.rows {
-		r.name.SetText(s.Sources[i].Name)
+		r.name.SetText(d.Sources[i].Name)
 	}
-	a.start(s)
+	a.start(d)
 }
 
-// start runs the sources, after stopping those that run.
-func (a *app) start(s settings.Settings) {
+// start runs the document's sources, after stopping those that run.
+func (a *app) start(d settings.Document) {
 	a.stop()
 	clear(a.late)
-	e, err := engine.Start(s.Config())
+	e, err := engine.Start(d.Config())
 	a.mu.Lock()
-	a.engine, a.slide = e, s.Slide()
+	a.engine, a.slide = e, d.Slide()
 	a.mu.Unlock()
 	a.startErr = err
 	if err != nil {
@@ -428,8 +483,16 @@ func (a *app) start(s settings.Settings) {
 		a.tray.ShowError(title, "Couldn't start: "+err.Error())
 		a.showWindow()
 	} else {
-		slog.Info("started", "sources", len(s.Sources), "slide", s.Slide())
+		slog.Info("started", "sources", len(d.Sources), "slide", d.Slide())
 	}
+	a.refresh()
+}
+
+// stopAll stops the sources, and forgets why they last failed to start.
+func (a *app) stopAll() {
+	a.stop()
+	clear(a.late)
+	a.startErr = nil
 	a.refresh()
 }
 
@@ -454,7 +517,7 @@ func (a *app) showSlideNotice() {
 	running, slide := a.engine != nil, a.slide
 	a.mu.Unlock()
 	text := ""
-	if entered := (settings.Settings{ClockSlide: a.slideEdit.Value()}).Slide(); running && entered != slide {
+	if entered := (settings.Document{ClockSlide: a.slideEdit.Value()}).Slide(); running && entered != slide {
 		text = "Press Start/Restart to apply it: the sources run at " + seconds(slide)
 	}
 	a.slideNotice.SetText(text)
@@ -462,6 +525,7 @@ func (a *app) showSlideNotice() {
 
 // refresh shows every source's status, in the window and the tray.
 func (a *app) refresh() {
+	a.showTitle()
 	a.showSlideNotice()
 	a.mu.Lock()
 	e, slide := a.engine, a.slide
@@ -529,7 +593,7 @@ func (a *app) createTray() error {
 	open.Triggered().Attach(a.showWindow)
 	exit := walk.NewAction()
 	exit.SetText("&Quit")
-	exit.Triggered().Attach(func() { walk.App().Exit(0) })
+	exit.Triggered().Attach(a.quit)
 	tray.ContextMenu().Actions().Add(open)
 	tray.ContextMenu().Actions().Add(exit)
 	return tray.SetVisible(true)

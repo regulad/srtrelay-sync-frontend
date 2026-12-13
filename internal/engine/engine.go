@@ -27,6 +27,9 @@ const (
 	bufferSize = 384000
 )
 
+// Hostname is the loopback address receivers call.
+const Hostname = "127.0.0.1"
+
 // Port is the loopback port receivers call, srtrelay's default, as Parker decided.
 const Port = 1337
 
@@ -102,7 +105,7 @@ func Start(cfg Config) (*Engine, error) {
 	if port == 0 {
 		port = Port
 	}
-	address := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), port)
+	address := netip.AddrPortFrom(netip.MustParseAddr(Hostname), port)
 	// gosrt binds its listener with SO_REUSEADDR (net_windows.go, ListenControl), with which
 	// Windows lets a socket bind a port that another socket holds, so its listen succeeds on a
 	// taken port. A bind without it fails there instead.

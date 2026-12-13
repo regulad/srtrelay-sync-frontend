@@ -168,6 +168,44 @@ project.
     plays it with. The name sets the Relay Stream ID, as `play/<name>`
     (`engine.RelayStreamID`), and the operator doesn't edit it apart from
     the name, as Parker decided.
+  - The frontend has a document open, as Parker asked: a sources file, or
+    Untitled. A sources file holds the clock slide and the sources, as
+    Parker decided, in TOML, with the extension `.srtsf.toml`, which Parker
+    chose (`settings.Extension`). The File menu has New, Open, Save, Save
+    As and Quit, and the title bar names the open document, marked with `*`
+    while the window shows other than it holds.
+    - The frontend opens the document that was open when it last closed,
+      as Parker decided, and starts its sources, without showing its
+      window, as Parker asked. Open starts the opened file's sources the
+      same way, and New stops them, as Parker decided.
+    <!-- LTeX: rules-=SAVE_SAFE -->
+    - Start/Restart saves where the open document is kept: its file, or
+      `settings.toml` for Untitled, so that an operator who never uses File
+      keeps the sources there. Save and Save As write without running, and
+      Save asks for a file while Untitled is open, as Save As does.
+    <!-- LTeX: rules#=SAVE_SAFE -->
+    - New, Open and Quit ask to save the changes they'd lose; New and Open
+      ask for Untitled's sources too, which only `settings.toml` holds. The
+      quit that closing vMix sends (`--quit`) asks nothing, since nobody may
+      be there to answer, and drops them.
+  - In the Tools menu, Adopt SRT callers takes the SRT inputs of a vMix
+    preset whose Stream Type is Caller, as Parker asked. It adds a source for each
+    distinct Hostname, Port and Stream ID, reusing one that matches, named
+    by its slot, and points each input at the relay: `127.0.0.1`, port
+    1337, its source's Relay Stream ID and a Latency of 120. It saves the
+    preset, keeping the one it replaced beside it as `<name>.bak.vmix`, and
+    presses Start/Restart, as Parker decided (`adopt.go`, `vmix.Adopt`).
+    - Listeners and rendezvous inputs, inputs with a passphrase and inputs
+      that already call the relay stay as they are, as does every byte of
+      the preset but those it points elsewhere.
+    - Nothing changes while vMix has the preset open, as Parker asked,
+      since vMix would save its own copy over it. vMix doesn't keep a
+      preset's file open (Pitfalls, below), so the frontend asks vMix's API
+      on port 8088 which preset it has loaded, and refuses while vMix runs
+      and its API doesn't answer, too, as Parker decided
+      (`vmix.CheckNotOpen`).
+    - An input's latency toward its source isn't carried over: the
+      frontend calls sources with the library's default, as above.
   - The named pipe is `\\.\pipe\srtrelay-sync-frontend` (2026-12-11), and
     it publishes only the time. A client that connects stays connected, and
     reads one line of ASCII after another, as Parker decided: this
@@ -193,15 +231,22 @@ project.
 
 - **The Go module is at the repository's root** (`go.mod`):
   - `cmd/srtrelay-sync-frontend` is the tray application: its window and
-    tray icon (`app.go`), each source's status line (`status.go`), the
-    icons it loads from its resources (`icons.go`), and its start
-    (`main.go`). `icons/` draws the icons, as a program of its own.
+    tray icon (`app.go`), its File menu (`document.go`), its Tools menu
+    (`adopt.go`), each source's status line (`status.go`), the icons it
+    loads from its resources (`icons.go`), and its start (`main.go`).
+    `icons/` draws the icons, as a program of its own.
   - `internal/engine` runs srtrelay's server on loopback, with its
     alignment on, and a caller for each source.
   - `internal/pipe` is the named pipe.
-  - `internal/settings` keeps `settings.toml` in
-    `%LOCALAPPDATA%\srtrelay-sync-frontend`, where the log is too
-    (`log.txt`, and the last run's `log.old.txt`).
+  - `internal/settings` keeps documents, in sources files, and
+    `settings.toml` in `%LOCALAPPDATA%\srtrelay-sync-frontend`, where the
+    log is too (`log.txt`, and the last run's `log.old.txt`).
+    `settings.toml` names the file open when the frontend last closed, and
+    holds Untitled at its top level, where the sources were before the
+    frontend opened files.
+  - `internal/vmix` reads vMix's presets' SRT inputs, points them
+    elsewhere, and asks vMix's API which preset it has loaded.
+  - `internal/files` writes a file whole, through a file beside it.
 - **Build it** with `go generate ./...`, then
   `go build -ldflags "-H windowsgui" ./cmd/srtrelay-sync-frontend`, with
   `GOAMD64=v3`, as CI does (`.github/workflows/check.yml`). `go generate`
@@ -247,6 +292,18 @@ project.
   ChronoTV's does, as Parker decided. srtrelay holds every source's packets
   for the slide's length, so a slide that long takes gigabytes of memory.
 - **Pitfalls:**
+  - vMix doesn't keep a preset's file open once it has loaded it. With a
+    preset loaded, which its API named, an exclusive open of the file
+    succeeded, and Restart Manager (`RmGetList`) listed nothing holding it
+    (vMix 30.0.0.38). So only its API says which preset it has loaded.
+  - A preset is rewritten in place, never through `encoding/xml`'s
+    encoder, which would write the whole file anew: `vmix.Rewrite` changes
+    the values of the attributes it sets and the hostname, and copies every
+    other byte. Rewriting Parker's presets with their own values gave them
+    back byte for byte.
+  - A `FileDialog` of walk sets no default extension, and `ShowSave` asks
+    before replacing only the file as typed, so Save As adds `.srtsf.toml`
+    and asks itself before replacing that.
   - `datarhei/gosrt` binds its listener with `SO_REUSEADDR`
     (`net_windows.go`), with which Windows lets it bind a port that another
     socket holds. So the engine binds the port once without it first,

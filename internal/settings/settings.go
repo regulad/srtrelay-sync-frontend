@@ -1,4 +1,6 @@
-// Package settings keeps what the operator configures, in the local app data folder.
+// Package settings keeps what the operator configures: documents, each the clock slide and the
+// sources, in sources files of the operator's, and the frontend's own settings in the local app
+// data folder.
 package settings
 
 import (
@@ -9,21 +11,26 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/regulad/srtrelay-sync-frontend/internal/engine"
+	"github.com/regulad/srtrelay-sync-frontend/internal/files"
 	"golang.org/x/sys/windows"
 )
 
 // Name is the folder the frontend keeps its files in, under the local app data folder.
 const Name = "srtrelay-sync-frontend"
 
+// Extension is a sources file's extension, as Parker chose it.
+const Extension = ".srtsf.toml"
+
 // DefaultSlide is the clock slide until the operator sets one.
 const DefaultSlide = -2 * time.Second
 
-// Settings is what the operator configures.
-type Settings struct {
+// Document is what the operator configures, and what a sources file holds.
+type Document struct {
 	// ClockSlide is the clock slide in seconds, negative, to the millisecond.
 	ClockSlide float64  `toml:"clock_slide"`
 	Sources    []Source `toml:"sources"`
@@ -38,9 +45,9 @@ type Source struct {
 	StreamID string `toml:"stream_id"`
 }
 
-// Default is the settings until the operator saves any.
-func Default() Settings {
-	return Settings{ClockSlide: DefaultSlide.Seconds()}
+// NewDocument is the document that File > New opens: the default clock slide, and no sources.
+func NewDocument() Document {
+	return Document{ClockSlide: DefaultSlide.Seconds()}
 }
 
 // DefaultName is the name of the source in the slot i, counted from 0, until the operator
@@ -49,29 +56,89 @@ func DefaultName(i int) string {
 	return "cam" + strconv.Itoa(i+1)
 }
 
-// Named is the settings with each source the operator didn't name named by its DefaultName.
-func (s Settings) Named() Settings {
-	s.Sources = slices.Clone(s.Sources)
-	for i := range s.Sources {
-		if s.Sources[i].Name == "" {
-			s.Sources[i].Name = DefaultName(i)
+// Named is the document with each source the operator didn't name named by its DefaultName.
+func (d Document) Named() Document {
+	d.Sources = slices.Clone(d.Sources)
+	for i := range d.Sources {
+		if d.Sources[i].Name == "" {
+			d.Sources[i].Name = DefaultName(i)
 		}
 	}
-	return s
+	return d
 }
 
 // Slide is the clock slide, rounded to the millisecond.
-func (s Settings) Slide() time.Duration {
-	return time.Duration(math.Round(s.ClockSlide*1000)) * time.Millisecond
+func (d Document) Slide() time.Duration {
+	return time.Duration(math.Round(d.ClockSlide*1000)) * time.Millisecond
 }
 
-// Config is what the engine runs for these settings.
-func (s Settings) Config() engine.Config {
-	cfg := engine.Config{Slide: s.Slide()}
-	for _, source := range s.Sources {
+// Equal reports whether the two documents run the same, by the clock slide to the millisecond.
+func (d Document) Equal(other Document) bool {
+	return d.Slide() == other.Slide() && slices.Equal(d.Sources, other.Sources)
+}
+
+// Config is what the engine runs for the document.
+func (d Document) Config() engine.Config {
+	cfg := engine.Config{Slide: d.Slide()}
+	for _, source := range d.Sources {
 		cfg.Sources = append(cfg.Sources, engine.Source(source))
 	}
 	return cfg
+}
+
+// WithExtension is p, with the sources file's extension added unless it has it.
+func WithExtension(p string) string {
+	if strings.HasSuffix(strings.ToLower(p), Extension) {
+		return p
+	}
+	return p + Extension
+}
+
+// LoadDocument reads a sources file, a key it doesn't hold keeping NewDocument's value.
+func LoadDocument(p string) (Document, error) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return NewDocument(), err
+	}
+	d := NewDocument()
+	if err := toml.Unmarshal(b, &d); err != nil {
+		return NewDocument(), err
+	}
+	return d, nil
+}
+
+// header opens each sources file, for whoever opens one in an editor.
+const header = "# srtrelay-sync-frontend's sources: https://github.com/regulad/srtrelay-sync-frontend\n\n"
+
+// SaveDocument writes a sources file, replacing it whole, so that a failed write leaves it as it
+// was.
+func SaveDocument(p string, d Document) error {
+	b, err := toml.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return files.Replace(p, append([]byte(header), b...))
+}
+
+// Settings is the frontend's own: the sources file it had open when it last closed, and the
+// document it had open while none was, Untitled.
+type Settings struct {
+	// File is the sources file it had open, or empty if it had Untitled open.
+	File     string
+	Untitled Document
+}
+
+// stored is the settings as settings.toml holds them: Untitled's keys at the top level, where the
+// sources were before the frontend opened files.
+type stored struct {
+	File       string   `toml:"file,omitempty"`
+	ClockSlide float64  `toml:"clock_slide"`
+	Sources    []Source `toml:"sources"`
+}
+
+// Default is the settings until the operator saves any.
+func Default() Settings {
+	return Settings{Untitled: NewDocument()}
 }
 
 // Dir is the folder the frontend keeps its files in, which it makes if it has to.
@@ -105,11 +172,11 @@ func load(p string) (Settings, error) {
 	} else if err != nil {
 		return Default(), err
 	}
-	s := Default()
+	s := stored{ClockSlide: NewDocument().ClockSlide}
 	if err := toml.Unmarshal(b, &s); err != nil {
 		return Default(), err
 	}
-	return s, nil
+	return Settings{File: s.File, Untitled: Document{ClockSlide: s.ClockSlide, Sources: s.Sources}}, nil
 }
 
 // Save writes the settings, replacing the file whole, so that a failed write leaves the last
@@ -123,21 +190,9 @@ func Save(s Settings) error {
 }
 
 func save(p string, s Settings) error {
-	b, err := toml.Marshal(s)
+	b, err := toml.Marshal(stored{File: s.File, ClockSlide: s.Untitled.ClockSlide, Sources: s.Untitled.Sources})
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(p), "settings-*.toml")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), p)
+	return files.Replace(p, b)
 }
