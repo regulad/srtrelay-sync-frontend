@@ -39,13 +39,16 @@ File saves the clock slide and the sources to a `.srtsf.toml` file, and
 opens one. srtrelay-sync-frontend opens the file that was open when it last
 closed, and starts its sources.
 
-Tools, Adopt SRT callers does step 4 for a preset that vMix 30.0.0.38 saved,
-whose SRT inputs call your sources. It adds each input's source, points the
-input at srtrelay-sync-frontend, saves the preset, keeping the one it
-replaced beside it as `<name>.bak.vmix`, and starts the sources. Nothing
-changes while vMix has the preset open, or while vMix runs and its
+<!-- LTeX: rules-=DID_BASEFORM -->
+Tools, Adopt SRT callers does steps 2 to 4 for a preset that vMix 30.0.0.38
+saved, whose SRT inputs call your sources. It saves each input's source to
+`<name>.srtsf.toml` beside `<name>.vmix`, points the input at
+srtrelay-sync-frontend, saves the preset, keeping the one it replaced beside
+it as `<name>.bak.vmix`, and opens the sources file and starts its sources.
+Nothing changes while vMix has the preset open, or while vMix runs and its
 [Web Controller](https://www.vmix.com/help29/WebController.html) doesn't
 answer on port 8088.
+<!-- LTeX: rules#=DID_BASEFORM -->
 
 A client of the named pipe `\\.\pipe\srtrelay-sync-frontend` stays
 connected, and reads 60 lines a second: this computer's time and the clock

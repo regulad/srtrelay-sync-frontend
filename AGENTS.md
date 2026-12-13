@@ -189,15 +189,20 @@ project.
       quit that closing vMix sends (`--quit`) asks nothing, since nobody may
       be there to answer, and drops them.
   - In the Tools menu, Adopt SRT callers takes the SRT inputs of a vMix
-    preset whose Stream Type is Caller, as Parker asked. It adds a source for each
-    distinct Hostname, Port and Stream ID, reusing one that matches, named
-    by its slot, and points each input at the relay: `127.0.0.1`, port
-    1337, its source's Relay Stream ID and a Latency of 120. It saves the
-    preset, keeping the one it replaced beside it as `<name>.bak.vmix`, and
-    presses Start/Restart, as Parker decided (`adopt.go`, `vmix.Adopt`).
+    preset whose Stream Type is Caller, as Parker asked, into a new sources
+    file: `<name>.srtsf.toml` beside `<name>.vmix`, asking before it
+    replaces one, at New's clock slide, as Parker decided. It adds a source
+    for each distinct Hostname, Port and Stream ID, named by its slot, and
+    points each input at the relay: `127.0.0.1`, port 1337, its source's
+    Relay Stream ID and a Latency of 120. It saves the sources file, then
+    the preset, keeping the one it replaced beside it as `<name>.bak.vmix`,
+    then opens the sources file and starts its sources, as Parker decided
+    (`adopt.go`, `vmix.Adopt`).
     - Listeners and rendezvous inputs, inputs with a passphrase and inputs
       that already call the relay stay as they are, as does every byte of
-      the preset but those it points elsewhere.
+      the preset but those it points elsewhere. A new source never takes
+      the name of a Relay Stream ID that an input already calls, which
+      would put another camera on that input.
     - Nothing changes while vMix has the preset open, as Parker asked,
       since vMix would save its own copy over it. vMix doesn't keep a
       preset's file open (Pitfalls, below), so the frontend asks vMix's API

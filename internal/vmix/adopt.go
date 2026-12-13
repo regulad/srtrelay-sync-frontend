@@ -47,6 +47,14 @@ func Adopt(preset []byte, doc settings.Document, relay Relay) (Adoption, error) 
 	if err != nil {
 		return Adoption{}, err
 	}
+	// An input that already calls the relay plays a stream that doc may not define. A new source
+	// never takes its name, which would put another camera on that input.
+	played := map[string]bool{}
+	for _, in := range inputs {
+		if callsRelay(in, relay) {
+			played[in.StreamID] = true
+		}
+	}
 	a := Adoption{Document: doc.Named()}
 	targets := map[int]Target{}
 	for _, in := range inputs {
@@ -54,7 +62,7 @@ func Adopt(preset []byte, doc settings.Document, relay Relay) (Adoption, error) 
 			a.Skipped = append(a.Skipped, Skipped{in, reason})
 			continue
 		}
-		name := a.source(in)
+		name := a.source(in, played)
 		id, err := engine.RelayStreamID(name)
 		if err != nil {
 			return Adoption{}, fmt.Errorf("the source %q can't have a slash in its name", name)
@@ -86,12 +94,17 @@ func (a *Adoption) skip(in Input, relay Relay) string {
 		return "it has no port"
 	case in.Passphrase:
 		return "it has a passphrase, and the frontend doesn't support SRT's encryption"
-	case in.Port == relay.Port && isLoopback(in.Hostname):
+	case callsRelay(in, relay):
 		return "it already calls the frontend"
 	case !in.Rewritable:
 		return "it isn't saved as vMix 30 saves SRT inputs"
 	}
 	return ""
+}
+
+// callsRelay reports whether the input is a caller that already calls the relay.
+func callsRelay(in Input, relay Relay) bool {
+	return in.StreamType == StreamTypeCaller && in.Port == relay.Port && isLoopback(in.Hostname)
 }
 
 func isLoopback(host string) bool {
@@ -114,8 +127,8 @@ func withoutBrackets(host string) string {
 }
 
 // source is the name of the source that plays the input: the document's source that matches it,
-// or a new one.
-func (a *Adoption) source(in Input) string {
+// or a new one, whose relay stream no input plays yet.
+func (a *Adoption) source(in Input, played map[string]bool) string {
 	host := withoutBrackets(in.Hostname)
 	for _, s := range a.Document.Sources {
 		if strings.EqualFold(s.Hostname, host) && int(s.Port) == in.Port && s.StreamID == in.StreamID {
@@ -126,9 +139,14 @@ func (a *Adoption) source(in Input) string {
 	for _, s := range a.Document.Sources {
 		taken[s.Name] = true
 	}
-	name := ""
-	for i := len(a.Document.Sources); name == "" || taken[name]; i++ {
+	var name string
+	for i := len(a.Document.Sources); ; i++ {
 		name = settings.DefaultName(i)
+		// A slot's name has no slash, so it has a relay stream.
+		id, _ := engine.RelayStreamID(name)
+		if !taken[name] && !played[id] {
+			break
+		}
 	}
 	a.Document.Sources = append(a.Document.Sources, settings.Source{
 		Name: name, Hostname: host, Port: uint16(in.Port), StreamID: in.StreamID,

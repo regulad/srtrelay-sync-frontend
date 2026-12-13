@@ -8,13 +8,15 @@ import (
 
 	"github.com/regulad/srtrelay-sync-frontend/internal/engine"
 	"github.com/regulad/srtrelay-sync-frontend/internal/files"
+	"github.com/regulad/srtrelay-sync-frontend/internal/settings"
 	"github.com/regulad/srtrelay-sync-frontend/internal/vmix"
 	"github.com/tailscale/walk"
 )
 
-// adopt takes the SRT callers of a vMix preset the operator chooses as sources, points them at
-// the relay, saves the preset, and runs the sources, as Parker decided. It changes nothing while
-// vMix has the preset open, since vMix would save its own copy over it.
+// adopt takes the SRT callers of a vMix preset the operator chooses as the sources of a new sources
+// file beside it, of the same name, points them at the relay, saves the preset, then opens the file
+// and runs its sources, as Parker decided. It changes nothing while vMix has the preset open, since
+// vMix would save its own copy over it.
 func (a *app) adopt() {
 	dialog := walk.FileDialog{Title: "Adopt SRT callers from a vMix preset", Filter: "vMix presets (*.vmix)|*.vmix"}
 	if ok, err := dialog.ShowOpen(a.mw); err != nil {
@@ -35,7 +37,9 @@ func (a *app) adopt() {
 		walk.MsgBox(a.mw, title, fmt.Sprintf("Couldn't read %s: %v", name, err), walk.MsgBoxIconError)
 		return
 	}
-	adoption, err := vmix.Adopt(original, a.edited(), vmix.Relay{Hostname: engine.Hostname, Port: engine.Port, LatencyMs: engine.LatencyMs})
+	// The sources file holds the preset's callers alone, at File, New's clock slide, as Parker decided.
+	adoption, err := vmix.Adopt(original, settings.NewDocument(),
+		vmix.Relay{Hostname: engine.Hostname, Port: engine.Port, LatencyMs: engine.LatencyMs})
 	if err != nil {
 		walk.MsgBox(a.mw, title, fmt.Sprintf("Couldn't read %s as a vMix preset: %v", name, err), walk.MsgBoxIconError)
 		return
@@ -48,22 +52,41 @@ func (a *app) adopt() {
 		walk.MsgBox(a.mw, title, "Adopting nothing, since the sources couldn't run: "+err.Error()+".", walk.MsgBoxIconWarning)
 		return
 	}
-	backup := strings.TrimSuffix(p, filepath.Ext(p)) + ".bak" + filepath.Ext(p)
+	stem := strings.TrimSuffix(p, filepath.Ext(p))
+	file := stem + settings.Extension
+	if !a.offerToSave(true) {
+		return
+	}
+	if _, err := os.Stat(file); err == nil && walk.MsgBox(a.mw, title, filepath.Base(file)+" already exists. Replace it?",
+		walk.MsgBoxYesNo|walk.MsgBoxIconWarning) != walk.DlgCmdYes {
+		return
+	}
+	backup := stem + ".bak" + filepath.Ext(p)
 	if err := files.Replace(backup, original); err != nil {
 		walk.MsgBox(a.mw, title, fmt.Sprintf("Adopting nothing, since %s couldn't be kept as %s: %v",
 			name, filepath.Base(backup), err), walk.MsgBoxIconError)
 		return
 	}
-	if err := files.Replace(p, adoption.Preset); err != nil {
-		walk.MsgBox(a.mw, title, fmt.Sprintf("Adopting nothing, since %s couldn't be saved: %v", name, err), walk.MsgBoxIconError)
+	// The sources file goes first, so that the preset never calls streams that no file holds.
+	if err := settings.SaveDocument(file, adoption.Document); err != nil {
+		walk.MsgBox(a.mw, title, fmt.Sprintf("Adopting nothing, since %s couldn't be saved: %v",
+			filepath.Base(file), err), walk.MsgBoxIconError)
 		return
 	}
+	if err := files.Replace(p, adoption.Preset); err != nil {
+		walk.MsgBox(a.mw, title, fmt.Sprintf("Adopting nothing, since %s couldn't be saved: %v.\n\n%s holds its callers' "+
+			"sources, though the preset still calls them itself.", name, err, filepath.Base(file)), walk.MsgBoxIconError)
+		return
+	}
+	a.file, a.saved = file, adoption.Document
 	a.show(adoption.Document)
+	a.remember()
 	// The preset now plays these sources from here, so they run at once, as Parker decided.
-	a.restart()
+	a.start(adoption.Document)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Adopted %d SRT callers from %s, which now play these sources from here:\n", len(adoption.Adopted), name)
+	fmt.Fprintf(&b, "Adopted %d SRT callers from %s into %s, which is open now. The preset plays these sources from here:\n",
+		len(adoption.Adopted), name, filepath.Base(file))
 	for _, x := range adoption.Adopted {
 		fmt.Fprintf(&b, "\nInput %d, %s: %s", x.Input.Number, x.Input.Title, x.Source)
 	}

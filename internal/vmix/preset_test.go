@@ -157,3 +157,18 @@ func TestAdopt(t *testing.T) {
 		t.Errorf("adopted again: %+v", again.Adopted)
 	}
 }
+
+func TestAdoptLeavesStreamsInputsPlay(t *testing.T) {
+	p := preset(
+		srtInput("new", "200", "obs1.example.com", "9001", "", ""),
+		// Adopted earlier, into a document this one doesn't name.
+		srtInput("relay", "200", "127.0.0.1", "1337", "play/cam1", ""),
+	)
+	a, err := Adopt(p, settings.NewDocument(), Relay{Hostname: "127.0.0.1", Port: 1337, LatencyMs: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Adopted) != 1 || a.Adopted[0].Source != "cam2" {
+		t.Errorf("adopted %+v, want new=cam2", a.Adopted)
+	}
+}

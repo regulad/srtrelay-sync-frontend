@@ -235,7 +235,8 @@ func (a *app) createWindow(doc settings.Document) error {
 				"4. In vMix, add an SRT input for each source, as the box at the bottom says.\n\n" +
 				"File saves the clock slide and the sources to a file, and opens one: the file open as " + title +
 				" closes opens again as it starts. Tools, Adopt SRT callers takes the SRT inputs that call " +
-				"sources in a vMix preset you choose, adds those sources here, and points the inputs here.\n\n" +
+				"sources in a vMix preset you choose, saves those sources to a file of the preset's name beside " +
+				"it, opens that file, and points the inputs here.\n\n" +
 				"A source whose delay is beyond the clock slide is late: slide the clock further back."},
 			Composite{
 				Layout: HBox{MarginsZero: true},
