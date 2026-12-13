@@ -12,6 +12,8 @@ libavfilter
 libomt
 LocalService
 NDI
+netem
+netshoot
 NOACTIVATE
 NOMOVE
 NOSIZE

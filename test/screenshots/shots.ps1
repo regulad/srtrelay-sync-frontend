@@ -14,18 +14,15 @@ that only take the pointer, which come out black.
 as adopt-summary.png.
 
 -Phase Window: once each of -Sources has a caller, the window as
-window-running.png, then File > Quit, which asks nothing of a document that's
-saved.
+window-running.png, at the size it opens with, then File > Quit, which asks
+nothing of a document that's saved.
 #>
 param(
     [Parameter(Mandatory)] [string] $Log,
     [Parameter(Mandatory)] [ValidateSet('Adopt', 'Window')] [string] $Phase,
     [Parameter(Mandatory)] [string] $Out,
     [string] $Preset,
-    [int] $Sources = 3,
-    # The window's size in its picture, in pixels at 96 DPI.
-    [int] $Width = 1200,
-    [int] $Height = 820
+    [int] $Sources = 3
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\measure\ui\window.ps1')
@@ -41,7 +38,6 @@ public static class Shot {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out RECT rect);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out RECT rect, int size);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
-    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr window, IntPtr rect, IntPtr region, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr window);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint to, bool on);
@@ -209,8 +205,6 @@ switch ($Phase) {
             Start-Sleep -Seconds 1
         }
         Write-Log $want
-        # SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE.
-        [void] [Shot]::SetWindowPos($main, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x0016)
         # The keyboard's focus on Start/Restart, where it leaves no selection
         # showing, as the clock slide's field does. SetFocus takes a window of
         # another thread only while that thread shares this one's input.
@@ -224,8 +218,7 @@ switch ($Phase) {
         } else {
             Write-Log "couldn't share the window's input, so its focus stays where it was"
         }
-        # A refresh or two, which lays the window out at its new size.
-        Start-Sleep -Seconds 2
+        Start-Sleep -Seconds 1
         Save-Shot $main 'window-running'
         Invoke-Menu 0 'Quit'
         if ($asked = Wait-Dialog -Seconds 3) {

@@ -332,8 +332,8 @@ project.
   - A `TextLabel` is never narrower than its widest line unwrapped, unless
     its `MinSize` sets a width (`textLabelLayoutItem.MinSize`, which
     measures the text at that width, and each line whole at 0). So the
-    window's instructions keep it 1632 pixels wide at 96 DPI, and a
-    narrower `SetWindowPos` leaves it so.
+    window's instructions set the sources' grid's width: without it, they'd
+    keep the window 1632 pixels wide at 96 DPI, whatever its `Size`.
   - `go-winio` closes the server's end of a pipe without disconnecting it,
     so a client still reads what was written before the frontend closed the
     connection (`go-winio` 0.6.4).
@@ -360,6 +360,12 @@ project.
   inputs call them at WSL's address, the one Windows reaches them on over
   UDP. The frontend adopts the preset that vMix saved of those inputs
   (`SavePreset`), and vMix then opens the adopted preset.
+- **The publishers' packets leave them 20, 70 and 200 ms late,** what
+  networks' latencies might be, as Parker chose, so that vMix calling them
+  shows them apart, and the frontend then lines them up. The delay is
+  netem's, which `tc` sets from netshoot's image, in a container that
+  shares the publisher's network namespace and holds `CAP_NET_ADMIN`
+  there: rootless, the kernel loading `sch_netem` as `tc` asks for it.
 - **It runs out of sight on Parker's own profile,** not in a sandbox, as
   Parker decided: vMix through `start-vmix.ps1`, and the frontend on the
   desktop `srtrelay-sync-frontend-shots`, its `settings.toml` and logs

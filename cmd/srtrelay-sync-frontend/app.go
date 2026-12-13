@@ -225,8 +225,10 @@ func (a *app) createWindow(doc settings.Document) error {
 		Layout: VBox{},
 		Children: []Widget{
 			// A TextLabel, which walk sizes by its text's height at its width: a Label of several
-			// lines is sized too short, and clipped.
-			TextLabel{Text: title + " calls your SRT sources, lines up their frames by when each was rendered, " +
+			// lines is sized too short, and clipped. Its MinSize lets it wrap as narrow as the
+			// sources' grid: without one, walk keeps it as wide as its widest line.
+			TextLabel{MinSize: Size{Width: 771}, Text: title +
+				" calls your SRT sources, lines up their frames by when each was rendered, " +
 				"and hands them to vMix together.\n\n" +
 				"1. Set the clock slide, how far behind real time vMix gets the frames.\n" +
 				"2. Add each source: its Hostname, Port, and Source Stream ID, as you'd add it to vMix, and its " +

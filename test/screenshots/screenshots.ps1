@@ -8,9 +8,12 @@ The README shows them, and pages elsewhere use them, such as a post on
 regulad.net. Everything runs out of sight, on Win32 desktops that nothing
 shows (AGENTS.md, "Measuring vMix"):
 
-1. Starts three of ChronoTV's test publishers in WSL, with podman, each
+1. Starts three of ChronoTV's test publishers in WSL, with Podman, each
    streaming ChronoTV's card, its clock on top, over SRT as a listener
-   (ChronoTV's README), on ports 9001 to 9003 at WSL's address.
+   (ChronoTV's README), on ports 9001 to 9003 at WSL's address. Each one's
+   packets leave it after a delay of its own, as a network's latency
+   (-Delays): netem's, which tc sets in its network namespace, from
+   netshoot's image.
 2. Starts vMix (start-vmix.ps1) with an SRT input calling each publisher,
    tiles them, and saves its output as vmix-output-direct.png. Then saves the
    preset, as vMix writes it (SavePreset), and stops vMix.
@@ -41,7 +44,14 @@ param(
     [string] $Exe,
     # ChronoTV's test publisher: its 33.2026.12.13 release, by the digest of
     # its image's index (podman image inspect's RepoDigests).
-    [string] $Image = 'ghcr.io/regulad/chronotv-publisher:33.2026.12.13@sha256:e681b333904b867374278b40100100ef1f2043bc854cda686e365d12ffd7c6d2'
+    [string] $Image = 'ghcr.io/regulad/chronotv-publisher:33.2026.12.13@sha256:e681b333904b867374278b40100100ef1f2043bc854cda686e365d12ffd7c6d2',
+    # How long each publisher's packets take to leave it, in milliseconds,
+    # one publisher for each: what networks' latencies might be, as Parker
+    # chose them, so that vMix calling the publishers shows them apart.
+    [ValidateCount(1, 4)] [int[]] $Delays = @(20, 70, 200),
+    # netshoot (nicolaka/netshoot, Apache-2.0), for its tc: its v0.17
+    # release, by the digest of its image's index (podman manifest inspect).
+    [string] $Tc = 'docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a'
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
@@ -52,7 +62,7 @@ Import-Module (Join-Path $measure 'vmix.psm1') -Force
 Add-Type -AssemblyName System.Drawing
 
 $desktop = 'srtrelay-sync-frontend-shots'
-$count = 3
+$count = $Delays.Count
 $ports = 9001..(9000 + $count)
 $publishers = $ports | ForEach-Object { "srtrelay-sync-frontend-shots-$_" }
 $shots = 'adopt-summary', 'window-running', 'vmix-output-direct', 'vmix-output-relayed'
@@ -172,8 +182,20 @@ try {
             Start-Sleep -Seconds 1
         }
     }
+    # The delay, on what leaves through the publisher's default route. A
+    # container that shares its network namespace and holds CAP_NET_ADMIN
+    # there sets it, rootless, and the kernel loads sch_netem as tc asks for
+    # it. It goes with the namespace, when the publisher stops.
+    foreach ($i in 0..($count - 1)) {
+        $set = 'dev=$(ip -o route show default | awk "{print \$5}"); tc qdisc add dev "$dev" root netem delay ' +
+            "$($Delays[$i])ms" + ' && tc qdisc show dev "$dev"'
+        $shown = wsl -e podman run --rm --network "container:$($publishers[$i])" --cap-add NET_ADMIN $Tc sh -c $set 2>&1
+        if ($LASTEXITCODE -ne 0 -or "$shown" -notmatch "netem .*delay $($Delays[$i])ms") {
+            throw "tc set no delay of $($Delays[$i]) ms on $($publishers[$i]): $shown"
+        }
+    }
     $address = if ((wsl -e ip -4 -o addr show eth0) -match 'inet (\d+\.\d+\.\d+\.\d+)/') { $Matches[1] } else { throw "WSL's eth0 has no IPv4 address" }
-    "publishers: $address, ports $($ports -join ', ')"
+    "publishers: $address, ports $($ports -join ', '), delays $($Delays -join ', ') ms"
 
     # vMix calling the publishers itself.
     $direct = Join-Path $work 'direct.vmix'
@@ -248,6 +270,7 @@ try {
     }
     if ($build) { Remove-VMixWorkFolder -Path $build }
 }
+if (-not $succeeded) { throw "Something was left running, so nothing was copied: the run's folder is $work" }
 
 $folder = New-Item -ItemType Directory -Force (Join-Path $repo 'screenshots')
 foreach ($name in $shots) {
