@@ -348,6 +348,14 @@ project.
     handler runs the window's `OnPostDispatch` itself, as walk's own
     dialogs do (`DefaultModalPreTranslate`). Without it, the rows that `+`
     makes are never laid out, and don't show.
+  - A walk form disposed after `Application.Exit` panics, sending on a
+    closed channel: `Exit` cancels walk's context, on which the form's
+    layout goroutine closes the channel that `FormBase.Dispose` sends to
+    (`startLayoutPerformer` in walk's `layout.go`). A main window that walk
+    closes is disposed before walk calls `Exit` (`MainWindow.WndProc`), but
+    the frontend's window hides rather than close, so the frontend leaves it
+    for Windows to destroy as the process exits. Disposed after the message
+    loop had ended, it crashed every quit, once the tray icon had gone.
   - A walk `Label` of several lines is sized too short, and clipped: a
     `TextLabel` takes the width its layout gives it, and the height its text
     needs, so a source's status wraps rather than widening the grid.

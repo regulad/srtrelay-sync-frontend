@@ -117,8 +117,10 @@ func runApp(show, quit windows.Handle, run *diagnostics.Transaction) error {
 	if err := a.createWindow(doc); err != nil {
 		return err
 	}
-	defer a.mw.Dispose()
+	// Once the frontend quits, Windows destroys the window as the process exits: walk's
+	// FormBase.Dispose panics after Application.Exit (AGENTS.md, "Pitfalls").
 	if err := a.createTray(); err != nil {
+		a.mw.Dispose()
 		return err
 	}
 	defer a.tray.Dispose()
