@@ -77,7 +77,9 @@ project.
     long after it was rendered. srtrelay's `targetLatency` is the slide
     without its sign. The custom actions are
     copied from ChronoTV's `chronotv-msi-ca`, not shared: Parker expects no
-    more than a couple of projects ever to need them.
+    more than a couple of projects ever to need them. They report to Sentry
+    as ChronoTV's do, through a copy of its diagnostics, as Parker decided
+    (The installer, below).
   - The frontend opens when vMix starts, where the installer's choice for
     it is ticked, through Windows rather than code of its own, as Parker
     decided, preferring less code running at run time to a process that
@@ -227,8 +229,15 @@ project.
   with it, as Parker described it. The pipe gives when the frames going
   into vMix were rendered: vMix shows them later, by its input's SRT
   latency and decoding.
-  The pipe is an interface other programs depend on, so the frontend's
-  versions follow Semantic Versioning.
+  The pipe is an interface other programs depend on: a release that
+  changes what it writes says so in its notes.
+- **Versions are release dates,** as Parker decided, though the pipe is
+  an interface: `YYYY.M.D`, and `YYYY.M.D_1` and so on for a later release
+  on the same day, tagged without a `v`. The version is the
+  `ProductVersion` of the frontend's version resource
+  (`cmd/srtrelay-sync-frontend/winres/winres.json`), whose other versions
+  `winres_test.go` holds to it, and the installer takes it from the
+  program it packages.
 - **Platform:** Windows 11 on x64, at the x86-64-v3 level (`GOAMD64=v3`),
   as ChronoTV's target. vMix runs on Windows only.
 
@@ -355,6 +364,68 @@ project.
     units below it. An SVG shown as an image shows only its `viewBox`, so
     `icons/` measures where the path is inked, centers the icons on that,
     and gives `app.svg` that as its `viewBox`.
+
+## The installer
+
+- **`installer/` builds the MSI** on `regulad/fe-msi-kit`, as ChronoTV's
+  builder does, and its docs say what each table holds:
+  `cargo run --locked -p srtrelay-sync-frontend-msi` builds the frontend as
+  CI does, then the custom actions, and writes
+  `target\msi\srtrelay-sync-frontend-<version>-x64.msi`. It needs the
+  submodule `third_party/sentry-native` (not its own submodules), CMake,
+  LLVM for `bindgen`, and cargo-about 0.9.3 on `PATH`, as CI fetches it
+  (`.github/workflows/check.yml`), which builds and tests the MSI, unsigned.
+  `main.rs` holds the tables, `ui.rs` the pages, `license.rs` the License
+  and Privacy pages' text, and `notices.rs` `THIRD-PARTY-NOTICES.txt`.
+- **It installs per machine,** into `C:\Program Files\srtrelay-sync-frontend`:
+  the frontend, `LICENSE.md`, `PRIVACY.md` and `THIRD-PARTY-NOTICES.txt`,
+  with a shortcut in the Start menu. Its pages are License, Privacy, Clock,
+  then Install, and Done opens the frontend after an installation or an
+  upgrade where its checkbox is ticked. A newer version replaces an older one, and an
+  older one refuses to install over a newer. It refuses an Arm PC and a
+  processor without AVX2 (`CheckProcessor`), and leaves
+  `%LOCALAPPDATA%\srtrelay-sync-frontend` alone.
+- **The custom actions** are `crates/srtrelay-sync-frontend-msi-ca`, with
+  the clock check (`crates/srtrelay-sync-frontend-timesync`) and the
+  diagnostics (`crates/srtrelay-sync-frontend-diagnostics`): ChronoTV's,
+  less what checks for OBS and the Visual C++ runtime. The DLL links the C
+  runtime in, so the frontend, a Go program, needs no runtime installed.
+  Each crate's docs say what it took from ChronoTV's, and what it changed.
+- **A running copy quits first.** `QuitFrontend`, an immediate action just
+  before `InstallValidate`, sets `Local\srtrelay-sync-frontend.quit`, as
+  `--quit` does, and waits up to 15 s for the copies in the installing user's
+  session (`frontend.rs`), which drop edits the window hasn't saved. Windows
+  Installer runs an immediate action in that session, as `QuitFrontend`'s
+  log line showed, run as the user, through the pages and without them
+  (Windows 11 build 26300, in Windows Sandbox). So
+  Windows Installer finds no file in use, which `fe-msi-kit`'s pages have no
+  dialog for. Restart Manager asks a program to close as a shutdown does,
+  with `WM_QUERYENDSESSION` and `WM_ENDSESSION`, which neither the frontend
+  nor walk handles (`tailscale/walk` at the commit `go.mod` names). A copy
+  in another user's session
+  is left alone. `winres_test.go` holds the event's name, and the builder's
+  tests the file's, to the custom action's.
+- **Diagnostics:** a build that sets `SRTRELAY_SYNC_FRONTEND_INSTALLER_DSN`
+  reports to Sentry, as a release's will, from a GitHub Actions variable
+  that `regulad/homelab` declares; one without it sends nothing, and
+  `DO_NOT_TRACK` turns it off (`PRIVACY.md`). Events name the release
+  `srtrelay-sync-frontend@<version>`, with `+<commit>` and the environment
+  `development` for any build but a tag's on GitHub, whose environment is
+  `production`. The frontend sends nothing.
+- **The notices** are cargo-about's for the custom actions' crates
+  (`about.toml`), the C that sentry-native compiles in, go-licenses' for the
+  frontend's Go modules (a tool of `go.mod`), Go's own license, and Font
+  Awesome's for the icon. The builder fails on any module go-licenses can't
+  name a license for, unless `GO_CLARIFIED` in `notices.rs` names it and the
+  text it checked. `github.com/Showmax/go-fqdn` and
+  `github.com/benburkert/openpgp/aes/keywrap`, through `datarhei/gosrt`,
+  need it: the one's `LICENSE` is Apache-2.0's short notice, and the other's
+  license is in its source's header.
+- **`test/sandbox/run.ps1` tests the MSI** in a fresh Windows Sandbox, out
+  of sight, as ChronoTV's does: through its pages and Done's checkbox, then a
+  repair and a removal while the frontend runs. With `-From`, an older MSI,
+  it upgrades that one, and checks that the older refuses to install over
+  the newer. Its help says how.
 
 ## Screenshots
 

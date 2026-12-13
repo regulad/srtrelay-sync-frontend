@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/srtrelay-sync-frontend-diagnostics",
+    "crates/srtrelay-sync-frontend-msi-ca",
+    "crates/srtrelay-sync-frontend-timesync",
+    "installer",
     "test/measure/omt-send",
     "test/measure/paced-graph",
     "test/measure/vcam",
@@ -9,8 +13,11 @@ members = [
 ]
 
 [workspace.package]
+# Nothing reads the installer's crates' versions, which aren't the frontend's.
+version = "0.0.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
+authors = ["Parker Wahle <regulad@regulad.xyz>"]
 publish = false
 
 [workspace.dependencies]
@@ -21,6 +28,10 @@ clap = { version = "4.6.10", features = ["derive"] }
 ffmpeg-next = { version = "9.1.0", default-features = false, features = ["format", "filter"] }
 paced-graph = { path = "test/measure/paced-graph" }
 interposer-vcam = { path = "test/measure/vcam" }
+# The installer's custom actions, and what they share with ChronoTV's, from
+# which they're copied (AGENTS.md, "Parker's decisions").
+srtrelay-sync-frontend-diagnostics = { path = "crates/srtrelay-sync-frontend-diagnostics" }
+srtrelay-sync-frontend-timesync = { path = "crates/srtrelay-sync-frontend-timesync" }
 # Windows 11's virtual cameras: Koala's, moved to a repository of their own
 # for the interposer to use too (Parker, 2026-12-10), at a commit of its
 # master: it isn't on crates.io yet.
@@ -29,3 +40,22 @@ win-vcam-source = { git = "https://github.com/regulad/win-vcam-rs", rev = "ac242
 # win-vcam's own, so that the two unify.
 windows = "0.62.2"
 windows-core = "0.62.2"
+
+# From crates.io, each pinned by its checksum in Cargo.lock, which the builds
+# keep to (--locked); Dependabot proposes their releases. The requirements
+# are ChronoTV's, whose crates these are copied from.
+bindgen = "0.72"
+bitflags = "2"
+cc = "1"
+# Builds sentry-native for the diagnostics
+# (crates/srtrelay-sync-frontend-diagnostics/build.rs). Its changelog doesn't
+# say it follows SemVer, and its versions are 0.x, which SemVer promises
+# nothing for, so pinned exactly (checked 2026-12-13).
+cmake = "=0.1.58"
+windows-sys = "0.61"
+
+# The custom actions' debug information goes from their objects into the
+# DLL's PDB, which Sentry gets for a release, as ChronoTV's does: enough of it
+# to name a frame's function, file and line.
+[profile.release]
+debug = "line-tables-only"

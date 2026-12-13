@@ -20,6 +20,25 @@ the same instant. Other programs on the machine can read that time from it.
 > Consider [OBS](https://obsproject.com/) with
 > [ChronoTV](https://github.com/regulad/ChronoTV) for new productions.
 
+## Installing
+
+srtrelay-sync-frontend runs on Windows 11, on an x86-64 processor with AVX2
+(x86-64-v3). Some Intel Celeron and Pentium models that run Windows 11 lack
+AVX2, and the installer refuses them.
+
+Run `srtrelay-sync-frontend-<version>-x64.msi`, which Building makes. It
+installs srtrelay-sync-frontend for every account on the computer, adds it
+to the Start menu, and opens it when it's done. Unless you clear
+`Keep this computer's clock accurate`, it sets Windows Time to keep the
+clock synchronized, since srtrelay-sync-frontend holds each frame until this
+computer's clock, slid back by the clock slide, reaches the time the frame
+was rendered, by the publisher's clock.
+
+A version is its release date: 2026.12.13, and 2026.12.13_1 for a later
+release on the same day. Installing a newer version replaces the one
+installed, and a running copy quits first. Removing it leaves your settings
+and sources files.
+
 ## Using it
 
 srtrelay-sync-frontend runs in the tray: click its icon to open its window.
@@ -104,11 +123,31 @@ go generate ./...
 go build -ldflags "-H windowsgui" ./cmd/srtrelay-sync-frontend
 ```
 
+The installer also takes Rust, CMake, Visual Studio's C++ build tools,
+LLVM, and [cargo-about](https://github.com/EmbarkStudios/cargo-about) 0.9.3.
+It builds srtrelay-sync-frontend as above, and writes
+`target\msi\srtrelay-sync-frontend-<version>-x64.msi`:
+
+```powershell
+git submodule update --init
+cargo run --locked -p srtrelay-sync-frontend-msi
+```
+
+`pwsh test/sandbox/run.ps1` tests it in Windows Sandbox.
+
 ## SRT
 
 Its SRT support matches or exceeds that of upstream
 [srtrelay](https://github.com/voc/srtrelay), whose code it builds on. Like
 srtrelay, it doesn't support SRT's encryption.
+
+## Privacy
+
+srtrelay-sync-frontend sends nothing. The installer of its releases sends
+crash reports and diagnostics to Sentry, with roughly where each came from
+(its city, region, and country) and nothing else that identifies you; one
+built from source sends none. [PRIVACY.md](./PRIVACY.md) says what's sent,
+and how to turn it off with `DO_NOT_TRACK`.
 
 ## LLM usage
 

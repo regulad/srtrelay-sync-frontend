@@ -1,9 +1,11 @@
 # Dependabot keeps the project's dependencies current, weekly, as ChronoTV's
 # does:
-#   * the Rust crates of the measurement tooling (Cargo.toml, Cargo.lock);
+#   * the Rust crates of the measurement tooling and the installer
+#     (Cargo.toml, Cargo.lock);
 #   * the frontend's Go modules (go.mod, go.sum);
 #   * the GitHub Actions in .github/workflows/;
-#   * the pre-commit hooks' revisions (.pre-commit-config.yaml).
+#   * the pre-commit hooks' revisions (.pre-commit-config.yaml);
+#   * sentry-native, the submodule in third_party/ (below).
 #
 # Not the FFmpeg and libomt that tools/ffmpeg.ps1 and tools/libomt.ps1 pin
 # by their SHA-256: those are moved by hand.
@@ -90,3 +92,20 @@ updates:
     groups:
       pre-commit:
         patterns: ["*"]
+
+  # The submodule moves to the newest SemVer tag on its branch, if one is
+  # newer than its commit (dependabot/dependabot-core#13052): sentry-native's
+  # master, where its releases are tagged, as ChronoTV's does. An update
+  # needs the reading that crates/srtrelay-sync-frontend-diagnostics's docs
+  # ask for, and its tests check that the host's handlers stay.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    labels: [dependencies]

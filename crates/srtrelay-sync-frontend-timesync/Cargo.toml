@@ -1,0 +1,24 @@
+[package]
+name = "srtrelay-sync-frontend-timesync"
+description = "Whether a computer keeps its clock disciplined well enough for srtrelay-sync-frontend to hold frames by it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# Prints what the clock check reads on the computer it runs on, as the
+# installer's custom actions read it.
+[[example]]
+name = "srtrelay-sync-frontend-timesync-probe"
+path = "examples/probe.rs"
+
+[target.'cfg(windows)'.dependencies]
+bitflags.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+] }

@@ -1,0 +1,15 @@
+[package]
+name = "srtrelay-sync-frontend-msi"
+description = "Builds srtrelay-sync-frontend's MSI with Windows' own Windows Installer API and makecab, on fe-msi-kit"
+# The builder's own version, which nothing reads: the package's is the
+# frontend's (cmd/srtrelay-sync-frontend/winres/winres.json), read from the
+# program (`main.rs`).
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Pinned by commit, as its README asks, at ChronoTV's.
+fe-msi-kit = { git = "https://github.com/regulad/fe-msi-kit", rev = "73c2ef56fe3756c10f95c8f86dcf57c82863999c", version = "0.6.0" }

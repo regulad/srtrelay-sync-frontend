@@ -2,10 +2,13 @@
 # master, as ChronoTV's and beamdump's check.yml do:
 #   * the pre-commit hooks a commit runs (.pre-commit-config.yaml), over the
 #     whole tree;
-#   * the build and tests of the Cargo workspace (Cargo.toml), the
+#   * the build and tests of the Cargo workspace (Cargo.toml): the
 #     measurement tooling's senders, whose crates link the FFmpeg and libomt
 #     that tools/ffmpeg.ps1 and tools/libomt.ps1 fetch, each checked by its
-#     SHA-256;
+#     SHA-256, and the installer's custom actions and builder, whose tests
+#     read the frontend's Go modules' licenses and have cargo-about read the
+#     crates'; then the installer itself, as the builder packages it, but
+#     unsigned;
 #   * the frontend's Go module (go.mod): its formatting, that README.md's
 #     icon is what `go generate` writes, `go vet`, its tests, and its build
 #     at the x86-64-v3 level.
@@ -38,9 +41,19 @@ jobs:
     timeout-minutes: 45
     env:
       PRE_COMMIT_VERSION: 4.7.0
+      # The cargo-about that the installer's builder writes the third-party
+      # notices with (installer/src/notices.rs), in its tests and as it
+      # packages, as ChronoTV's: its x86_64-pc-windows-msvc archive's
+      # SHA-256, GitHub's digest of the asset for 0.9.3, which ChronoTV's
+      # check.yml pins too, read through GitHub's API on 2026-12-09.
+      ABOUT_VERSION: 0.9.3
+      ABOUT_SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
     steps:
+      # With sentry-native (third_party/), which the custom actions link, not
+      # its own submodules, which its in-process backend doesn't use.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          submodules: true
           persist-credentials: false
       # The hooks' environments, which pre-commit builds from the revisions
       # .pre-commit-config.yaml pins, and pip's downloads of pre-commit and
@@ -101,8 +114,46 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/master' }}
+      # Go, for the builder's tests, which read the frontend's modules'
+      # licenses through go-licenses, and for the frontend it packages.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      # cargo-about, as pinned above, under a key of its digest.
+      - name: Restore cargo-about
+        id: about
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\cargo-about
+          key: cargo-about-${{ runner.os }}-${{ env.ABOUT_SHA256 }}
+      - name: cargo-about
+        run: |
+          $tools = "$env:RUNNER_TEMP\cargo-about"
+          $about = "cargo-about-$env:ABOUT_VERSION-x86_64-pc-windows-msvc"
+          if (-not (Test-Path "$tools\$about\cargo-about.exe")) {
+            New-Item -ItemType Directory -Force $tools | Out-Null
+            $url = "https://github.com/EmbarkStudios/cargo-about/releases/download/$env:ABOUT_VERSION/$about.tar.gz"
+            $file = Join-Path $tools "$about.tar.gz"
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $env:ABOUT_SHA256) { throw "$url has SHA-256 $hash, not the pinned $env:ABOUT_SHA256" }
+            tar -xf $file -C $tools
+            Remove-Item $file
+          }
+          "$tools\$about" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Save cargo-about
+        if: github.ref == 'refs/heads/master' && steps.about.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\cargo-about
+          key: ${{ steps.about.outputs.cache-primary-key }}
       - name: Tests
         run: cargo test --workspace --locked
+      # The installer, as the builder builds and packages it, but unsigned:
+      # the frontend, the custom actions, and the package.
+      - name: Package
+        run: cargo run --locked -p srtrelay-sync-frontend-msi
 
   go:
     name: Frontend
