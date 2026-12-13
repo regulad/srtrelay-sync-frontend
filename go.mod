@@ -4,15 +4,15 @@ go 1.27.4
 
 require (
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/datarhei/gosrt v0.9.0
-	github.com/pelletier/go-toml/v2 v2.2.4
+	github.com/datarhei/gosrt v0.13.0
+	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/srwiley/oksvg v0.0.0-20261210181853-9c80e0ef424a
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 	github.com/tailscale/walk v0.0.0-20260702185836-28b80ea70d3b
 	github.com/tailscale/win v0.0.0-20260619195133-2d76c33a64c1
-	github.com/tc-hib/winres v0.2.1
+	github.com/tc-hib/winres v0.3.1
 	github.com/voc/srtrelay v1.4.1-0.20261206072151-23903894d18a
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.50.0
 )
 
 require (
@@ -35,9 +35,9 @@ require (
 	github.com/urfave/cli/v2 v2.25.7 // indirect
 	github.com/xrash/smetrics v0.0.0-20201216005158-039620a65673 // indirect
 	go.yaml.in/yaml/v2 v2.4.2 // indirect
-	golang.org/x/crypto v0.33.0 // indirect
 	golang.org/x/exp v0.0.0-20230425010034-47ecfdc1ba53 // indirect
 	golang.org/x/image v0.12.0 // indirect
+	golang.org/x/net v0.61.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.36.8 // indirect
 	gopkg.in/Knetic/govaluate.v3 v3.0.0 // indirect
