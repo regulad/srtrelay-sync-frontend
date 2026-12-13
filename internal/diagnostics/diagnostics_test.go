@@ -220,9 +220,36 @@ func TestTransaction(t *testing.T) {
 	}
 }
 
-// pc is where f starts, for a record that f made.
+// pc is a return address in f, as runtime.Callers gives one, for a record that f made: just past
+// where f starts, since runtime.CallersFrames steps back from a return address into its call.
 func pc(f any) uintptr {
-	return reflect.ValueOf(f).Pointer()
+	return reflect.ValueOf(f).Pointer() + 1
+}
+
+// capture keeps the PC of each record it's handed.
+type capture struct{ pcs *[]uintptr }
+
+func (capture) Enabled(context.Context, slog.Level) bool { return true }
+func (c capture) Handle(_ context.Context, r slog.Record) error {
+	*c.pcs = append(*c.pcs, r.PC)
+	return nil
+}
+func (c capture) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c capture) WithGroup(string) slog.Handler      { return c }
+
+// TestCaller logs through slog, as the frontend does, whose calls the compiler may inline: a
+// call to slog.Info inlined into the frontend's endSession was taken for log/slog.Default's when
+// the caller was found with runtime.FuncForPC.
+func TestCaller(t *testing.T) {
+	var pcs []uintptr
+	log := slog.New(capture{&pcs})
+	log.Info("a message", "flag", true, "count", 2)
+	slog.New(capture{&pcs}).Warn("another")
+	for i, pc := range pcs {
+		if got, want := caller(pc), self+"TestCaller"; got != want {
+			t.Errorf("record %d: caller %q, want %q", i, got, want)
+		}
+	}
 }
 
 func TestHandler(t *testing.T) {

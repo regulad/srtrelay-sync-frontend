@@ -12,6 +12,7 @@ Fonticons
 GOROOT
 goroutine
 gosrt
+inlined
 iswspace
 keywrap
 ldflags

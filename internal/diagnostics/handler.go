@@ -64,10 +64,20 @@ func (h *handler) Handle(ctx context.Context, r slog.Record) error {
 	}
 	if h.clock {
 		h.reportClock(r)
-	} else if f := runtime.FuncForPC(r.PC); f != nil && ours(f.Name()) {
+	} else if ours(caller(r.PC)) {
 		h.report(r)
 	}
 	return err
+}
+
+// caller names the function that made a record, from its PC. The PC is a return address, as
+// runtime.Callers gives it, so runtime.CallersFrames resolves it, as slog's own Record.Source
+// does: runtime.FuncForPC can't account for inlining or the return address's adjustment
+// (runtime.Callers' documentation), and named log/slog.Default for a call to slog.Info that was
+// inlined.
+func caller(pc uintptr) string {
+	frame, _ := runtime.CallersFrames([]uintptr{pc}).Next()
+	return frame.Function
 }
 
 // attributes calls f with the logger's attributes, then the record's.

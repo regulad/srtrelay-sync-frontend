@@ -400,7 +400,11 @@ The installer's own diagnostics are under The installer, below.
   their attributes that are numbers, durations or booleans, since its
   strings and errors hold paths, hosts, and stream IDs (`Handler`). So a
   message the frontend logs is constant text, and what varies goes in its
-  attributes. srtrelay's records stay in the log, since it formats
+  attributes. A record is the frontend's by the function that made it,
+  which `caller` finds with `runtime.CallersFrames`, as slog's own
+  `Record.Source` does: `runtime.FuncForPC` named `log/slog.Default` for a
+  call to `slog.Info` that the compiler had inlined, so that the record
+  never went. srtrelay's records stay in the log, since it formats
   addresses into some of its messages, but for its clock check's
   (`timesync.CheckClock`), which set the `clock` context and tags.
 - **Its usage statistics are transactions,** as a workaround for
