@@ -102,8 +102,8 @@ func run() error {
 	crashed := diagnostics.Start(diagnostics.Options{Version: version(), Dir: dir})
 	defer diagnostics.Stop()
 	// This run, one of the usage statistics (AGENTS.md, "Diagnostics"), which runApp ends as the
-	// frontend has started. It's sent then, not as the frontend quits, since Windows ends the
-	// frontend without its quitting as it shuts down.
+	// frontend has started. It's sent then, not as the frontend quits, so that a run is counted
+	// however it ends, a crash or a killed process included.
 	run := diagnostics.Begin("run", "app.run")
 	run.Set("crashed_before", crashed)
 	// After diagnostics start, so that the clock's state goes with what they send.

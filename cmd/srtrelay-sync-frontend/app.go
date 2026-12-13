@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/regulad/srtrelay-sync-frontend/internal/diagnostics"
@@ -358,11 +359,45 @@ func (a *app) createWindow(doc settings.Document) error {
 		*canceled = true
 		a.mw.Hide()
 	})
+	a.handleSessionEnd()
 	if err := a.buildRows(doc.Sources); err != nil {
 		return err
 	}
 	a.showTitle()
 	return nil
+}
+
+// handleSessionEnd has the window end the frontend's run as Windows ends the session, or as
+// Restart Manager closes the frontend, both of which send WM_ENDSESSION to its top-level windows.
+// walk handles neither that nor WM_QUERYENDSESSION, which it leaves to DefWindowProc, whose TRUE
+// lets the session end. So the window's procedure is subclassed, as walk subclasses the windows
+// of system classes (attachHWND in its window.go). walk registers the main window's class itself,
+// so it has no procedure of its own to put back.
+func (a *app) handleSessionEnd() {
+	var prev uintptr
+	proc := syscall.NewCallback(func(hwnd win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
+		if msg == win.WM_ENDSESSION && wParam != 0 {
+			a.endSession(lParam)
+		}
+		return win.CallWindowProc(prev, hwnd, msg, wParam, lParam)
+	})
+	prev = win.SetWindowLongPtr(a.mw.Handle(), win.GWLP_WNDPROC, proc)
+}
+
+// endSession stops the sources, which ends their transaction, and sends what diagnostics hold,
+// while WM_ENDSESSION is handled: Microsoft's docs for it say the session "can end any time after
+// all applications have returned from processing this message." Then it quits, as Restart
+// Manager's message (ENDSESSION_CLOSEAPP) says the application "must": at the end of the session,
+// Windows ends it anyway. Edits the window hasn't saved are dropped, as the quit that vMix's
+// closing sends drops them.
+func (a *app) endSession(lParam uintptr) {
+	slog.Info("Windows is ending the session",
+		"logoff", lParam&win.ENDSESSION_LOGOFF != 0,
+		"closeapp", lParam&win.ENDSESSION_CLOSEAPP != 0,
+		"critical", lParam&win.ENDSESSION_CRITICAL != 0)
+	a.stop()
+	diagnostics.Stop()
+	walk.App().Exit(0)
 }
 
 // dialogNavigation gives a window a dialog's keyboard navigation: Tab, the arrow keys and

@@ -189,7 +189,8 @@ project.
     - New, Open and Quit ask to save the changes they'd lose; New and Open
       ask for Untitled's sources too, which only `settings.toml` holds. The
       quit that closing vMix sends (`--quit`) asks nothing, since nobody may
-      be there to answer, and drops them.
+      be there to answer, and drops them, as the end of Windows' session
+      does (Diagnostics).
   - In the Tools menu, Adopt SRT callers takes the SRT inputs of a vMix
     preset whose Stream Type is Caller, as Parker asked, into a new sources
     file: `<name>.srtsf.toml` beside `<name>.vmix`, asking before it
@@ -408,21 +409,32 @@ The installer's own diagnostics are under The installer, below.
   addresses into some of its messages, but for its clock check's
   (`timesync.CheckClock`), which set the `clock` context and tags.
 - **Its usage statistics are transactions,** as a workaround for
-  https://github.com/getsentry/sentry-go/issues/360: sentry-go has no
+  <https://github.com/getsentry/sentry-go/issues/360>: sentry-go has no
   sessions (release health), which ChronoTV's plugin sends through
   sentry-native. Each is one transaction, which ends with a status and
   holds its counts in its data:
   - `run` (`app.run`), each run, which `runApp` ends once the window is
-    made rather than as the frontend quits, since Windows ends the frontend
-    without its quitting as it shuts down: neither the frontend nor walk
-    handles `WM_ENDSESSION` (The installer, below). It says whether the run
-    before crashed.
+    made rather than as the frontend quits, so that a run is counted
+    however it ends, a crash or a killed process included. It says whether
+    the run before crashed.
   - `sources` (`relay.sources`), each run of the sources, from
     Start/Restart to their stop, with each source's counts from the engine
-    (`engine.Usage`) and the pipe's clients (`pipe.Clients`). One still
-    running as Windows shuts down is lost.
+    (`engine.Usage`) and the pipe's clients (`pipe.Clients`).
   - `adopt` (`vmix.adopt`), each adoption, with why each input it left
     alone was left (`vmix.Skipped`).
+- **The end of Windows' session ends the run,** as Parker decided, so that
+  the sources' transaction is sent: Windows sends `WM_ENDSESSION` to the
+  frontend's window as the session ends, and Restart Manager as it closes
+  the frontend (`ENDSESSION_CLOSEAPP`). While handling it, `endSession`
+  stops the sources, sends what diagnostics hold, and then quits, dropping
+  edits the window hasn't saved, since Microsoft's docs for the message
+  say the session "can end any time after all applications have returned
+  from processing this message." walk handles neither that nor
+  `WM_QUERYENDSESSION`, whose `DefWindowProc` answers TRUE, so `app.go`
+  subclasses the window's procedure, as walk subclasses the windows of
+  system classes. Sent to the frontend on its hidden desktop as Restart
+  Manager sends them, the two messages took 6 to 9 ms and 1 to 2 ms to
+  answer, the transaction arrived, and the frontend quit by itself.
 - **A crash is reported at the next start.** Go writes what it prints as
   the frontend crashes to `crash.txt` (`debug.SetCrashOutput`), which each
   start moves to `crash.old.txt`, and reports where it isn't blank: the
@@ -473,8 +485,9 @@ The installer's own diagnostics are under The installer, below.
   (Windows 11 build 26300, in Windows Sandbox). So
   Windows Installer finds no file in use, which `fe-msi-kit`'s pages have no
   dialog for. Restart Manager asks a program to close as a shutdown does,
-  with `WM_QUERYENDSESSION` and `WM_ENDSESSION`, which neither the frontend
-  nor walk handles (`tailscale/walk` at the commit `go.mod` names). A copy
+  with `WM_QUERYENDSESSION` and `WM_ENDSESSION`, which the frontend handles
+  (Diagnostics), but without those dialogs Windows Installer replaces a
+  file in use at the next restart instead. A copy
   in another user's session
   is left alone. `winres_test.go` holds the event's name, and the builder's
   tests the file's, to the custom action's.

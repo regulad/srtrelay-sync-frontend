@@ -2,16 +2,19 @@ beamdump
 bugcheck
 cgo
 ChronoTV
+CLOSEAPP
 Cloudflare
 DirectShow
 Dlg
 DSN
+ENDSESSION
 filtergraphs
 FOLDERID
 Fonticons
 GOROOT
 goroutine
 gosrt
+GWLP
 inlined
 iswspace
 keywrap
@@ -53,4 +56,5 @@ win-vcam
 win-vcam-rs
 win-vcam-source
 winres
+WNDPROC
 wtoi
