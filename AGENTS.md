@@ -313,6 +313,15 @@ project.
     (`net_windows.go`), with which Windows lets it bind a port that another
     socket holds. So the engine binds the port once without it first,
     which fails there.
+  - `datarhei/gosrt` before v0.13.0 hands a caller's packets over too
+    early (`datarhei/gosrt#166`): it times them from when it began dialing,
+    as if the source's clock had started then. Against sources 0, 20, 70
+    and 200 ms away, v0.9.0's callers read delays of 980, 979, 962 and
+    1093 ms, and v0.13.0's 987 to 999, 1020 to 1027, 1071 to 1074 and
+    1193 to 1196 ms. So v0.9.0 left SRT almost no time to resend a lost
+    packet from the source 70 ms away. srtrelay's `feat/sync` pins v0.9.0,
+    so `go.mod` requires a later one itself, which Go builds srtrelay's
+    packages with too.
   - A `MainWindow` of `tailscale/walk` shows its toolbar, though it has no
     buttons, over the top of the window, and Tab doesn't move between its
     controls (`tailscale/walk#134`). `app.go` hides the toolbar with
