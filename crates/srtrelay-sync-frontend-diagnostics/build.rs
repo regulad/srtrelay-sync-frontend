@@ -101,6 +101,12 @@ fn main() {
     let built = cmake::Config::new(&source)
         .profile(CONFIGURATION)
         .static_crt(crt_static)
+        // MSBuild's file tracking, which only an incremental build uses, off
+        // (an environment variable is a property to MSBuild): its tracker
+        // can't write a log whose path is longer than MAX_PATH, as the ones
+        // of CMake's compiler checks were under the release build's
+        // `--target` folder in GitHub's checkout (error FTK1011).
+        .env("TrackFileAccess", "false")
         .define("CMAKE_C_FLAGS_RELWITHDEBINFO", CONFIGURATION_FLAGS)
         .define("CMAKE_CXX_FLAGS_RELWITHDEBINFO", CONFIGURATION_FLAGS)
         .define("CMAKE_POLICY_DEFAULT_CMP0141", "NEW")

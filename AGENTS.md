@@ -421,6 +421,11 @@ project.
   `github.com/benburkert/openpgp/aes/keywrap`, through `datarhei/gosrt`,
   need it: the one's `LICENSE` is Apache-2.0's short notice, and the other's
   license is in its source's header.
+- **MSBuild's file tracker can't write a log past `MAX_PATH`** (error
+  FTK1011). Under the custom actions' release build's `--target` folder, in
+  GitHub's checkout, the logs of CMake's compiler checks for sentry-native
+  passed it, so the diagnostics' `build.rs` turns tracking off, which only
+  an incremental build uses.
 - **`test/sandbox/run.ps1` tests the MSI** in a fresh Windows Sandbox, out
   of sight, as ChronoTV's does: through its pages and Done's checkbox, then a
   repair and a removal while the frontend runs. With `-From`, an older MSI,
