@@ -42,14 +42,16 @@ function Get-VMixInput {
 }
 
 function New-VMixSrtPreset {
-    # Writes a preset of -Count SRT inputs on loopback, for start-vmix.ps1 to
-    # open. AddInput can't add an SRT input, so a preset does (AGENTS.md,
-    # "Measuring vMix"). vMix numbers the inputs in order, from 1, and gives
-    # them keys and titles of its own ("SRT  10001"), whatever the preset
-    # says (vMix 30.0.0.38).
+    # Writes a preset of -Count SRT inputs, on loopback unless -Hostname, for
+    # start-vmix.ps1 to open. AddInput can't add an SRT input, so a preset
+    # does (AGENTS.md, "Measuring vMix"). vMix numbers the inputs in order,
+    # from 1, and gives them keys and titles of its own ("SRT  10001"),
+    # whatever the preset says (vMix 30.0.0.38).
     param(
         [Parameter(Mandatory)] [string] $Path,
         [Parameter(Mandatory)] [int] $Count,
+        # The host each input calls.
+        [string] $Hostname = '127.0.0.1',
         # The first input's port; the next input takes the next port, unless
         # -SamePort, where every input takes -BasePort.
         [Parameter(Mandatory)] [int] $BasePort,
@@ -73,7 +75,8 @@ function New-VMixSrtPreset {
         "  <Input Type=`"10000`" Key=`"$([guid]::NewGuid())`" OriginalTitle=`"tile $i`" StreamType=`"$streamType`"$streamId" +
         " SRTPort=`"$port`" SRTLatencyMS=`"$LatencyMs`" SRTHardwareDecoder=`"$([bool]$HardwareDecoder)`"" +
         ' SRTDecoderDelay="0" SRTAudioTrack="-1" SRTKeyLength="32" SRTIPv6="False"' +
-        ' VideoShader_ClippingX1="0" VideoShader_ClippingX2="1" VideoShader_ClippingY1="0" VideoShader_ClippingY2="1">127.0.0.1</Input>'
+        ' VideoShader_ClippingX1="0" VideoShader_ClippingX2="1" VideoShader_ClippingY1="0" VideoShader_ClippingY2="1">' +
+        "$([Security.SecurityElement]::Escape($Hostname))</Input>"
     }
     Set-Content -LiteralPath $Path -Value (@('<XML>', '  <Version>9</Version>') + $inputs + '</XML>')
 }
@@ -166,9 +169,11 @@ function Add-VMixTiler {
         [Parameter(Mandatory)] [int] $Columns,
         [Parameter(Mandatory)] [int] $Rows,
         [int] $Width = 1920,
-        [int] $Height = 1080
+        [int] $Height = 1080,
+        # What shows where no input does.
+        [string] $Colour = '#FFFFFF'
     )
-    Invoke-VMixFunction AddInput @{ Value = 'Colour|#FFFFFF' }
+    Invoke-VMixFunction AddInput @{ Value = "Colour|$Colour" }
     $tiler = @((Get-VMixState).vmix.inputs.input)[-1].number
     $tileWidth = [int]($Width / $Columns)
     $tileHeight = [int]($Height / $Rows)

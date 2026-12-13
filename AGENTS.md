@@ -329,6 +329,11 @@ project.
   - A walk `Label` of several lines is sized too short, and clipped: a
     `TextLabel` takes the width its layout gives it, and the height its text
     needs, so a source's status wraps rather than widening the grid.
+  - A `TextLabel` is never narrower than its widest line unwrapped, unless
+    its `MinSize` sets a width (`textLabelLayoutItem.MinSize`, which
+    measures the text at that width, and each line whole at 0). So the
+    window's instructions keep it 1632 pixels wide at 96 DPI, and a
+    narrower `SetWindowPos` leaves it so.
   - `go-winio` closes the server's end of a pipe without disconnecting it,
     so a client still reads what was written before the frontend closed the
     connection (`go-winio` 0.6.4).
@@ -341,6 +346,37 @@ project.
     units below it. An SVG shown as an image shows only its `viewBox`, so
     `icons/` measures where the path is inked, centers the icons on that,
     and gives `app.svg` that as its `viewBox`.
+
+## Screenshots
+
+- **`screenshots/` holds what `test/screenshots/screenshots.ps1` takes,**
+  committed at the repository's root, as ChronoTV's are: the README shows
+  `window-running.png` and `adopt-summary.png`, and pages elsewhere, such as
+  a post on regulad.net, use the rest. A change to what they show takes them
+  again. The script's help says what it does, step by step.
+- **It takes them from a real adoption,** and fails, copying nothing, where
+  a step doesn't do what it should. Three of ChronoTV's test publishers run
+  in WSL, through Podman, on ports 9001 to 9003, which must be free. vMix's
+  inputs call them at WSL's address, the one Windows reaches them on over
+  UDP. The frontend adopts the preset that vMix saved of those inputs
+  (`SavePreset`), and vMix then opens the adopted preset.
+- **It runs out of sight on Parker's own profile,** not in a sandbox, as
+  Parker decided: vMix through `start-vmix.ps1`, and the frontend on the
+  desktop `srtrelay-sync-frontend-shots`, its `settings.toml` and logs
+  backed up beside themselves (`.screenshots-backup`) and put back. So it
+  shows no file dialog, which would show the profile's folders.
+- **vMix's output comes from its `Snapshot` function,** once each tile shows
+  more than one color: vMix's own previews come out solid blue under
+  `PrintWindow`.
+- **The frontend's windows come from `PrintWindow`,** with
+  `PW_RENDERFULLCONTENT`, called by a helper on their desktop (`shots.ps1`,
+  through `test/measure/ui/invoke-helper.ps1`) whose thread is per-monitor
+  DPI aware. A window's rectangle includes the borders that only take the
+  pointer, which come out black, so each picture is cut to the frame DWM
+  gives (`DWMWA_EXTENDED_FRAME_BOUNDS`), which it gives on a desktop that
+  nothing shows too. A window there draws inactive, so the helper sends
+  `WM_NCACTIVATE`, and hides keyboard cues with `WM_CHANGEUISTATE`, as
+  ChronoTV's screenshots do.
 
 ## What the streams carry
 

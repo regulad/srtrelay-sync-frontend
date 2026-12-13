@@ -5,6 +5,12 @@ Relays the SRT streams of several OBS machines running
 each frame carries, so that the frames vMix takes together were rendered at
 the same instant. Other programs on the machine can read that time from it.
 
+![srtrelay-sync-frontend's window, with three sources aligned and played by vMix](screenshots/window-running.png)
+
+> srtrelay-sync-frontend lines the streams up as best it can, but they may
+> not be perfectly aligned: in testing, vMix's inputs could still be a few
+> frames apart.
+
 > This project is intended as a workaround for those that rely on vMix in
 > their productions and are not at liberty to use a more extensible piece of
 > switching software, like OBS, instead. It works at publishing time against
@@ -28,7 +34,7 @@ srtrelay-sync-frontend runs in the tray: click its icon to open its window.
    applies, and which saves the sources. Each source then shows its delay,
    and how many inputs play it, as
    `aligned: delay of -1.6 s; 1 caller connected`.
-4. In vMix, add each source with Add Input, Stream / SRT: Stream Type
+4. In vMix, add each source with Add Input > Stream / SRT: Stream Type
    `SRT (Caller)`, Hostname `127.0.0.1`, Port `1337`, Latency `120`, and
    as its Stream ID, the source's Relay Stream ID, `play/` and its name.
    Turn off Use Hardware Decoder for an input that Instant Replay records.
@@ -37,18 +43,8 @@ Closing the window leaves it running in the tray.
 
 File saves the clock slide and the sources to a `.srtsf.toml` file, and
 opens one. srtrelay-sync-frontend opens the file that was open when it last
-closed, and starts its sources.
-
-<!-- LTeX: rules-=DID_BASEFORM -->
-Tools, Adopt SRT callers does steps 2 to 4 for a preset that vMix 30.0.0.38
-saved, whose SRT inputs call your sources. It saves each input's source to
-`<name>.srtsf.toml` beside `<name>.vmix`, points the input at
-srtrelay-sync-frontend, saves the preset, keeping the one it replaced beside
-it as `<name>.bak.vmix`, and opens the sources file and starts its sources.
-Nothing changes while vMix has the preset open, or while vMix runs and its
-[Web Controller](https://www.vmix.com/help29/WebController.html) doesn't
-answer on port 8088.
-<!-- LTeX: rules#=DID_BASEFORM -->
+closed, and starts its sources. To move a production you already have onto
+srtrelay-sync-frontend, adopt its preset, as the next section says.
 
 A client of the named pipe `\\.\pipe\srtrelay-sync-frontend` stays
 connected, and reads 60 lines a second: this computer's time and the clock
@@ -56,6 +52,48 @@ slide, as ChronoTV's status bar writes them, as
 `2026-12-12 05:04:48.942Z-2s`. That's when the frames it is handing vMix
 were rendered: 2 s before 05:04:48.942. A client that stops reading for a
 second is disconnected.
+
+## Adopting a vMix production
+
+Tools > Adopt SRT callers moves a production onto srtrelay-sync-frontend
+from a preset that vMix 30.0.0.38 saved. It takes the preset's SRT inputs
+whose Stream Type is Caller, whether they call your OBS machines or a relay
+they publish to, such as [srtrelay](https://github.com/voc/srtrelay).
+
+1. In vMix, save the preset, then open another preset or close vMix.
+   srtrelay-sync-frontend changes nothing while vMix has the preset open,
+   since vMix would save its own copy over it, nor while vMix runs and its
+   [Web Controller](https://www.vmix.com/help29/WebController.html) doesn't
+   answer on port 8088.
+2. In srtrelay-sync-frontend, choose Tools > Adopt SRT callers, then the
+   preset: `Show.vmix`, for example.
+3. It saves a source for each distinct Hostname, Port, and Stream ID the
+   inputs call to `Show.srtsf.toml`, beside the preset, and points each
+   input at itself: Hostname `127.0.0.1`, Port `1337`, Latency `120`, and
+   its source's Relay Stream ID. It keeps the preset as it was in
+   `Show.bak.vmix`, opens `Show.srtsf.toml`, starts its sources, and lists
+   what it changed.
+
+   ![srtrelay-sync-frontend's list of the three inputs it adopted](screenshots/adopt-summary.png)
+
+4. Open the preset in vMix. Each source shows its delay, and how many inputs
+   play it, as in the picture at the top of this page.
+5. If a source is late, slide the clock further back than the longest delay,
+   and press Start/Restart. A relay between your OBS machines and
+   srtrelay-sync-frontend adds its own delay, which the clock slide covers
+   too.
+6. Turn off Use Hardware Decoder for each input that Instant Replay records:
+   adopting leaves that setting as it was.
+
+Inputs that listen or rendezvous, inputs with a passphrase, and inputs that
+already call srtrelay-sync-frontend stay as they are.
+
+To go back, open another preset in vMix, then put `Show.bak.vmix` in the
+place of `Show.vmix`.
+
+To add a camera to a production you've adopted, add it by hand, as Using it
+says. Adopting the preset again would replace `Show.srtsf.toml` with only the
+inputs that don't call srtrelay-sync-frontend yet.
 
 ## Building
 
