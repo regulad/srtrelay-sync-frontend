@@ -98,7 +98,7 @@ they publish to, such as [srtrelay](https://github.com/voc/srtrelay).
 3. It saves a source for each distinct Hostname, Port, and Stream ID the
    inputs call to `Show.srtsf.toml`, beside the preset, and points each
    input at itself: Hostname `127.0.0.1`, Port `1337`, Latency `120`, and
-   its source's Relay Stream ID. It keeps the preset as it was in
+   its source's Relay Stream ID. It places a backup of the preset in
    `Show.bak.vmix`, opens `Show.srtsf.toml`, starts its sources, and lists
    what it changed.
 

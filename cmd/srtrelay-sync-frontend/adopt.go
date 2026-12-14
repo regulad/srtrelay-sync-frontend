@@ -134,7 +134,7 @@ func (a *app) adopt() {
 		fmt.Fprintf(&b, "\nInput %d, %s: %s", x.Input.Number, x.Input.Title, x.Source)
 	}
 	b.WriteString(skippedLines(adoption.Skipped))
-	fmt.Fprintf(&b, "\n\n%s as it was is in %s.", name, filepath.Base(backup))
+	fmt.Fprintf(&b, "\n\nA backup of %s was placed in %s.", name, filepath.Base(backup))
 	walk.MsgBox(a.mw, title, b.String(), walk.MsgBoxIconInformation)
 }
 
