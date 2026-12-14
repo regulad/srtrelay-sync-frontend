@@ -108,11 +108,13 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
       # Cargo's downloads and the dependencies' object files
-      # (Swatinem/rust-cache). The workspace's own crates aren't cached: a
-      # checkout makes their files newer than any cached build, so Cargo
-      # rebuilds them anyway, as Koala and Warlock found.
+      # (Swatinem/rust-cache), under a key that build.yml's jobs read too. The
+      # workspace's own crates aren't cached: a checkout makes their files
+      # newer than any cached build, so Cargo rebuilds them anyway, as Koala
+      # and Warlock found.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: srtrelay-sync-frontend
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # Go, for the builder's tests, which read the frontend's modules'
       # licenses through go-licenses, and for the frontend it packages.

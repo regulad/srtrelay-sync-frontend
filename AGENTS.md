@@ -524,7 +524,24 @@ The installer's own diagnostics are under The installer, below.
   of sight, as ChronoTV's does: through its pages and Done's checkbox, then a
   repair and a removal while the frontend runs. With `-From`, an older MSI,
   it upgrades that one, and checks that the older refuses to install over
-  the newer. Its help says how.
+  the newer. Its help says how. The MSI it installs has to be named as the
+  builder names it, since it reads the version from the name.
+- **`.github/workflows/build.yml` builds, signs and releases it,** as
+  ChronoTV's does, as Parker decided:
+  - Building and signing are separate jobs, and only the signing jobs reach
+    Azure Artifact Signing. They sign the frontend and the custom actions'
+    DLL before the builder packages them (`--no-build`), then the MSI, and
+    check every signature, the MSI's files' included.
+  - A tag signs from the `release` environment, and a run started by hand
+    from `testing`, with a test certificate that Windows doesn't trust.
+    `regulad/homelab` manages both, their secrets, and the refs each admits.
+  - A tag is a release's date, without a `v`, and annotated: its message is
+    the release's notes. Its run fails unless the tag is the frontend's
+    version, and publishes a GitHub release with the MSI. It also uploads
+    the custom actions' DLL and PDB to Sentry, and makes the release there,
+    with its commits and a `deploy` (Sentry's term) to `production`.
+  - The jobs that compile read `check.yml`'s caches, under one key
+    (`shared-key`), and save none.
 
 ## Screenshots
 
