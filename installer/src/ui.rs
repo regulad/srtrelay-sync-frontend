@@ -18,8 +18,17 @@
 //!   (`crates/srtrelay-sync-frontend-msi-ca`) finds which, before the pages,
 //!   and unticks it. Where the clock passes but Windows Time doesn't use
 //!   Cloudflare's server, and could, a second checkbox, ticked, offers it.
-//! - Repair or remove: the same checkbox under Repair, and "Reset time
-//!   settings (not recommended)" under Remove.
+//! - vMix, then Install: whether Windows opens srtrelay-sync-frontend when
+//!   vMix starts, and closes it when vMix closes (AGENTS.md, "Scope"), each
+//!   checkbox ticked, as Parker decided, and a note that the auditing they
+//!   take fills the Security log faster. Where vMix isn't installed, both are
+//!   grayed out, and a note says a repair sets them up once it is. `CheckVMix`
+//!   (`crates/srtrelay-sync-frontend-msi-ca`) finds vMix, before the pages,
+//!   and unticks a checkbox that was unticked when srtrelay-sync-frontend was
+//!   last installed or repaired.
+//! - Repair or remove: the clock's checkbox and vMix's two under Repair, and
+//!   "Reset time settings (not recommended)" and "Disable auditing (not
+//!   recommended)" under Remove.
 //! - Progress, then Done, Cancelled or Failed, whose Finish reports how setup
 //!   ended to the diagnostics; a confirmation before cancelling; the error
 //!   dialog Windows Installer reports through.
@@ -31,8 +40,9 @@ use fe_msi_kit::ui::{Ends, Step, Ui, VISIBLE};
 use fe_msi_kit::{n, s};
 
 use crate::{
-    CANCELLED, CLOCK_OK, CLOCK_POLICY, CLOUDFLARE_OFFER, FAILED, FIX_CLOCK, LAUNCH, LAUNCH_FRONTEND, PRODUCT,
-    RESET_CLOCK, USE_CLOUDFLARE,
+    APPLY_VMIX, CANCELLED, CLOCK_OK, CLOCK_POLICY, CLOSE_WITH_VMIX, CLOUDFLARE_OFFER, DISABLE_AUDITING,
+    DISABLE_AUDITING_ACTION, FAILED, FIX_CLOCK, LAUNCH, LAUNCH_FRONTEND, OPEN_WITH_VMIX, PRODUCT, REMOVE_VMIX,
+    RESET_CLOCK, USE_CLOUDFLARE, VMIX_EXE,
 };
 
 /// The first page of an install.
@@ -61,6 +71,11 @@ fn grayed() -> String {
 
 /// Where Done offers to open the frontend: after an install or upgrade.
 const OFFERS_LAUNCH: &str = "NOT Installed";
+
+/// Where vMix isn't installed, as `CheckVMix` found.
+fn no_vmix() -> String {
+    format!("NOT {VMIX_EXE}")
+}
 
 /// Shows `control` only while `condition` holds, starting hidden, as
 /// [`Ui::shown_if`] shows a text: for a checkbox.
@@ -107,6 +122,7 @@ pub fn build(license: &str, privacy: &str) -> Ui {
     ui.document_page(&step, "PrivacyText", privacy, note);
 
     clock(&mut ui);
+    vmix(&mut ui);
     maintenance(&mut ui);
     ui.progress_page();
     // The Cancelled and Failed pages' Finish reports how setup ended, for the
@@ -131,11 +147,14 @@ pub fn build(license: &str, privacy: &str) -> Ui {
     ui.action_text
         .row(vec![s("ApplyClock"), s("Setting Windows Time to keep the clock accurate"), None])
         .row(vec![s("ApplyServer"), s("Pointing Windows Time at Cloudflare's time server"), None])
-        .row(vec![s("ResetClock"), s("Resetting Windows Time's settings"), None]);
+        .row(vec![s("ResetClock"), s("Resetting Windows Time's settings"), None])
+        .row(vec![s(APPLY_VMIX), s("Setting up the tasks that open and close srtrelay-sync-frontend with vMix"), None])
+        .row(vec![s(REMOVE_VMIX), s("Removing the tasks that open and close srtrelay-sync-frontend with vMix"), None])
+        .row(vec![s(DISABLE_AUDITING_ACTION), s("Turning off the auditing of processes"), None]);
     ui
 }
 
-/// The clock, then Install.
+/// The clock, then vMix.
 fn clock(ui: &mut Ui) {
     let d = "ClockDlg";
     let step = Step {
@@ -143,7 +162,7 @@ fn clock(ui: &mut Ui) {
         title: "Clock",
         description: "The frames are only as well timed as this computer's clock.",
         back: Some("PrivacyDlg"),
-        next: None,
+        next: Some("VMixDlg"),
         before: &[],
     };
     ui.step(&step, "Keep", "Keep");
@@ -194,13 +213,62 @@ fn clock(ui: &mut Ui) {
     ui.shown_if(d, "Sufficient", (20, 180, 330, 26), &sufficient, CLOCK_OK);
 }
 
-/// Repair or remove, each with its checkbox and a line about it.
+/// What the auditing the vMix tasks take does to the Security log, as Parker
+/// asked the page to say.
+const AUDITING: &str = "Each is a scheduled task that runs as Windows logs vMix starting or exiting, so setup turns on \
+     Windows' auditing of programs starting and exiting. That fills the Security log faster, so its older events \
+     are overwritten sooner; the log's size isn't changed.";
+
+/// vMix, then Install.
+fn vmix(ui: &mut Ui) {
+    let d = "VMixDlg";
+    let step = Step {
+        dialog: d,
+        title: "vMix",
+        description: "srtrelay-sync-frontend can run whenever vMix does.",
+        back: Some("ClockDlg"),
+        next: None,
+        before: &[],
+    };
+    ui.step(&step, "Open", "Open");
+    ui.text(
+        d,
+        "Intro",
+        (20, 52, 330, 26),
+        "Windows can open srtrelay-sync-frontend, which starts its sources, when vMix starts, and close it when \
+         vMix closes.",
+    );
+    ui.check_box(
+        d,
+        "Open",
+        (20, 82, 330, 14),
+        OPEN_WITH_VMIX,
+        "&Open srtrelay-sync-frontend when vMix starts",
+        Some("Close"),
+    );
+    ui.check_box(d, "Close", (20, 98, 330, 14), CLOSE_WITH_VMIX, "&Close it when vMix closes", Some("Back"));
+    for control in ["Open", "Close"] {
+        ui.disabled_if(d, control, &no_vmix());
+    }
+    ui.text(d, "Auditing", (20, 118, 330, 40), AUDITING);
+    let found = ui.italic(&format!("vMix is installed: [{VMIX_EXE}]"));
+    ui.shown_if(d, "Found", (20, 164, 330, 26), &found, VMIX_EXE);
+    let missing = ui.bold(
+        "vMix isn't installed, so there's nothing to open srtrelay-sync-frontend with. Once it is, repair \
+         srtrelay-sync-frontend, from Settings' installed apps, to set this up.",
+    );
+    ui.shown_if(d, "NoVMix", (20, 164, 330, 40), &missing, &no_vmix());
+}
+
+/// Repair or remove, each with its checkboxes and the lines about them.
 fn maintenance(ui: &mut Ui) {
     let d = "MaintenanceDlg";
     let [(x, y), (rx, ry)] = ui.maintenance_page_with_room(
-        "Puts srtrelay-sync-frontend's files back as installed.",
-        "Removes srtrelay-sync-frontend. Windows Time keeps its settings unless they're reset.",
-        42,
+        "Puts srtrelay-sync-frontend's files back as installed, with the clock's settings and vMix's tasks as \
+         chosen below.",
+        "Removes srtrelay-sync-frontend and its vMix tasks. Windows Time and auditing keep their settings unless \
+         they're reset or disabled.",
+        56,
     );
 
     ui.check_box(d, "Keep", (x, y, 240, 14), FIX_CLOCK, KEEP, None);
@@ -215,14 +283,22 @@ fn maintenance(ui: &mut Ui) {
     let too_loose = ui.bold(TOO_LOOSE);
     ui.shown_if(d, "Warning", note, &too_loose, &format!("{} AND NOT {CLOCK_POLICY}", warning()));
 
+    // Under the clock's line: vMix's two side by side, where vMix is
+    // installed, or a line saying it isn't.
+    let vmix_y = y + 42;
+    ui.check_box(d, "Open", (x, vmix_y, 118, 14), OPEN_WITH_VMIX, "Open with &vMix", None);
+    ui.check_box(d, "Close", (x + 122, vmix_y, 118, 14), CLOSE_WITH_VMIX, "&Close with vMix", None);
+    ui.tab_after(d, "Keep", "Open");
+    ui.tab_after(d, "Open", "Close");
+    for control in ["Open", "Close"] {
+        show_only_if(ui, d, control, VMIX_EXE);
+    }
+    ui.shown_if(d, "NoVMix", (x, vmix_y, 240, 14), "vMix isn't installed, so it has no tasks.", &no_vmix());
+
     ui.check_box(d, "Reset", (rx, ry, 240, 14), RESET_CLOCK, "Re&set time settings (not recommended)", None);
     ui.tab_after(d, "Remove", "Reset");
-    ui.text(
-        d,
-        "ResetNote",
-        (rx, ry + 14, 240, 26),
-        "Puts Windows Time back as Windows ships it, which is too loose for srtrelay-sync-frontend.",
-    );
+    ui.check_box(d, "Disable", (rx, ry + 14, 240, 14), DISABLE_AUDITING, "&Disable auditing (not recommended)", None);
+    ui.tab_after(d, "Reset", "Disable");
 }
 
 #[cfg(test)]
@@ -252,11 +328,21 @@ mod tests {
     /// manages it, ticked, Cloudflare's server offered).
     type State = (bool, bool, bool, bool);
 
+    /// vMix's controls under Repair, the line under the clock's.
+    const VMIX_LINE: [&str; 3] = ["Close", "NoVMix", "Open"];
+
     /// Which of a dialog's notes and offers show in a state, as Windows
-    /// Installer would evaluate their conditions.
+    /// Installer would evaluate their conditions, but for vMix's.
     fn shown(tables: &[Table], dialog: &str, (ok, policy, ticked, offer): State) -> Vec<String> {
         let values =
             BTreeMap::from([(CLOCK_OK, ok), (CLOCK_POLICY, policy), (FIX_CLOCK, ticked), (CLOUDFLARE_OFFER, offer)]);
+        shown_with(tables, dialog, &values).into_iter().filter(|c| !VMIX_LINE.contains(&c.as_str())).collect()
+    }
+
+    /// Which of a dialog's controls show with the properties `values`, where
+    /// vMix is installed unless they say it isn't.
+    fn shown_with(tables: &[Table], dialog: &str, values: &BTreeMap<&str, bool>) -> Vec<String> {
+        let values: BTreeMap<&str, bool> = [(VMIX_EXE, true)].into_iter().chain(values.clone()).collect();
         let mut shown: Vec<String> = rows(tables, "ControlCondition")
             .iter()
             .filter(|r| r[0].as_deref() == Some(dialog) && r[2].as_deref() == Some("Show"))
@@ -306,6 +392,47 @@ mod tests {
             assert!(shown.len() <= 1, "{state:?}: {shown:?}");
         }
         assert_eq!(shown(&tables, "MaintenanceDlg", (false, false, false, false)), ["Warning"]);
+    }
+
+    /// The vMix page's checkboxes are grayed out, with a note, where vMix
+    /// isn't installed, and Repair's are hidden there, with a line in their
+    /// place; both pages' set the same properties.
+    #[test]
+    fn the_vmix_checkboxes_need_vmix() {
+        let tables = tables();
+        let conditions = rows(&tables, "ControlCondition");
+        for found in [true, false] {
+            // A clock that passes, whose line is the Sufficient note.
+            let values = BTreeMap::from([
+                (VMIX_EXE, found),
+                (CLOCK_OK, true),
+                (CLOCK_POLICY, false),
+                (FIX_CLOCK, true),
+                (CLOUDFLARE_OFFER, false),
+            ]);
+            let page = shown_with(&tables, "VMixDlg", &values);
+            assert_eq!(page, if found { ["Found"] } else { ["NoVMix"] }, "{found}");
+            let mut repair = shown_with(&tables, "MaintenanceDlg", &values);
+            repair.retain(|c| VMIX_LINE.contains(&c.as_str()));
+            let expected: &[&str] = if found { &["Close", "Open"] } else { &["NoVMix"] };
+            assert_eq!(repair, expected, "{found}");
+            for control in ["Open", "Close"] {
+                let disable = conditions
+                    .iter()
+                    .find(|r| r[0] == s("VMixDlg") && r[1] == s(control) && r[2] == s("Disable"))
+                    .unwrap();
+                assert_eq!(evaluate(disable[3].as_deref().unwrap(), &values), !found, "{control}");
+            }
+        }
+        let control = rows(&tables, "Control");
+        for d in ["VMixDlg", "MaintenanceDlg"] {
+            for (name, property) in [("Open", OPEN_WITH_VMIX), ("Close", CLOSE_WITH_VMIX)] {
+                let row = control.iter().find(|r| r[0] == s(d) && r[1] == s(name)).unwrap();
+                assert_eq!(row[8].as_deref(), Some(property), "{d} {name}");
+            }
+        }
+        let disable = control.iter().find(|r| r[0] == s("MaintenanceDlg") && r[1] == s("Disable")).unwrap();
+        assert_eq!(disable[8].as_deref(), Some(DISABLE_AUDITING));
     }
 
     /// The offer's checkbox starts hidden, as a note shown under a condition

@@ -91,9 +91,14 @@ project.
     `vMix64.exe` by its full path, which the installer reads from vMix's
     uninstall entry: `InstallLocation` of
     `{93D664E9-E81E-4277-9E90-6CDABAC7208F}_is1`, in the 32-bit registry
-    (`C:\Program Files (x86)\vMix\` on Parker's machine). The task has no
-    time limit (Task Scheduler stops a task after 72 hours by default), and
-    ignores a new start while it runs.
+    (`C:\Program Files (x86)\vMix\` on Parker's machine). The task runs
+    `srtrelay-sync-frontend.exe --start`, which starts the frontend unless a
+    copy runs, for whichever member of `BUILTIN\Users` starts vMix, in their
+    session. It has no time limit (Task Scheduler stops a task after 72 hours
+    by default), and queues a start that comes while it runs, which it does
+    as long as the frontend it started: vMix restarts itself to apply some
+    settings, and its start can come before the frontend has quit for its
+    exit.
   - The frontend closes when vMix closes, where the installer's choice for
     that is ticked, as Parker asked: the installer turns on
     `Audit Process Termination` (event 4689, off by default too), and
@@ -101,8 +106,16 @@ project.
     runs `srtrelay-sync-frontend.exe --quit`. That asks the running copy to
     quit, through a named event it waits on, so that it takes its tray icon
     down; a process killed leaves its icon in the tray until the pointer
-    passes over it. Uninstalling removes both tasks, and puts each audit
-    setting back as the installer found it.
+    passes over it. It ignores an exit that comes while it runs.
+  - The installer asks on a page of its own, vMix, between Clock and
+    Install, with both choices ticked, and says that the auditing fills the
+    Security log faster; the log's size it leaves alone, as Parker decided.
+    Repair has both choices too. Where vMix isn't installed, both are grayed
+    out and nothing is registered, and a repair after vMix is installed sets
+    them up, as Parker decided. Uninstalling removes both tasks, and leaves the auditing
+    on unless "Disable auditing (not recommended)" is ticked under Remove,
+    which turns both off, as Windows ships them, as Parker decided, as
+    "Reset time settings (not recommended)" puts Windows Time back.
   - Koala's virtual camera (`koala-vcam` and `koala-vcam-source`) moved to a
     common repository rather than being copied, once this project used one
     (2026-12-10): `regulad/win-vcam-rs` (the name is Parker's), whose
@@ -288,12 +301,18 @@ project.
   - `icons/app.svg`, which `README.md` shows: the one file `go generate`
     writes that git keeps, since GitHub shows only what's committed. CI
     fails where it isn't what `go generate` writes.
-- **One copy runs.** A copy that finds the named event
+- **One copy runs on the computer,** as Parker decided, since a second
+  couldn't take the SRT port. A copy that finds the named event
   `Local\srtrelay-sync-frontend.show` already made signals it and exits,
-  which opens the running copy's window. `--quit` signals
-  `Local\srtrelay-sync-frontend.quit`. Then the pipe: `go-winio` creates its
-  first instance only where no pipe of that name exists, so the frontend
-  can't start while another program holds the name.
+  which opens the running copy's window; with `--start`, as the vMix task
+  runs it, it exits without signaling. Then the mutex
+  `Global\srtrelay-sync-frontend`: a copy that finds it held, by a copy in
+  another user's session, says so and exits, or exits silently with
+  `--start`. `--quit` signals `Local\srtrelay-sync-frontend.quit`. Then the
+  pipe: `go-winio` creates its first instance only where no pipe of that
+  name exists, so the frontend can't start while another program holds the
+  name. `winres_test.go` holds `--start` and `--quit` to the custom
+  actions' (`vmix.rs`).
 - **A source srtrelay drops keeps its delay on screen.** srtrelay forgets a
   stream's statistics once it drops it (`timesync/manager.go`), so each
   caller runs a `timesync.Tracker` of its own over the call's packets, as
@@ -471,7 +490,7 @@ The installer's own diagnostics are under The installer, below.
 - **It installs per machine,** into `C:\Program Files\srtrelay-sync-frontend`:
   the frontend, `LICENSE.md`, `PRIVACY.md` and `THIRD-PARTY-NOTICES.txt`,
   with a shortcut in the Start menu. Its pages are License, Privacy, Clock,
-  then Install, and Done opens the frontend after an installation or an
+  vMix, then Install, and Done opens the frontend after an installation or an
   upgrade where its checkbox is ticked. A newer version replaces an older one, and an
   older one refuses to install over a newer. It refuses an Arm PC and a
   processor without AVX2 (`CheckProcessor`), and leaves
@@ -497,6 +516,27 @@ The installer's own diagnostics are under The installer, below.
   in another user's session
   is left alone. `winres_test.go` holds the event's name, and the builder's
   tests the file's, to the custom action's.
+- **The vMix tasks** (Scope, above) are `vmix.rs`'s, in the custom actions,
+  which say how each is made, with `scheduler.rs` registering them through
+  Task Scheduler's COM interfaces, which the `windows` crate binds and
+  `windows-sys` doesn't:
+  - `CheckVMix` finds vMix before the pages, and unticks each choice that
+    `ApplyVMix` last recorded unticked, in `HKLM\SOFTWARE\srtrelay-sync-frontend`:
+    the pages run as the installing user, and a member of `Users` reads only
+    the tasks it registered itself (Microsoft Learn, "Security Contexts for
+    Tasks"). A recorded tick ticks nothing, so that `OPENWITHVMIX=""` on
+    msiexec's command line wins. It runs in the execute sequence too, where
+    the pages' sequence doesn't (`UILevel < 4`, as winget's silent upgrades
+    run), so that those keep the operator's choices.
+  - msiexec's `/f` ignores properties on its command line (Microsoft Learn,
+    "Command-Line Options"), so a silent repair that changes a choice is
+    `/i` with `REINSTALL=ALL`, as the sandbox's is.
+  - `ApplyVMix`, deferred, last before `InstallFinalize` with the clock's,
+    takes the choices and the frontend's path from `SetApplyVMix`, and finds
+    vMix again itself. `RemoveVMix` and `DisableAuditing` run on removal,
+    not an upgrade's.
+  - Task Scheduler's defaults would stop the frontend after 72 hours, run it
+    below normal priority and stop it on battery, so the task sets each.
 - **Diagnostics:** the custom actions report to a Sentry project of their
   own, `srtrelay-sync-frontend-installer`, where their DSN is built in, as
   the frontend's is (Diagnostics): for a tag's build on GitHub, and for a
@@ -522,9 +562,11 @@ The installer's own diagnostics are under The installer, below.
   an incremental build uses.
 - **`test/sandbox/run.ps1` tests the MSI** in a fresh Windows Sandbox, out
   of sight, as ChronoTV's does: through its pages and Done's checkbox, then a
-  repair and a removal while the frontend runs. With `-From`, an older MSI,
-  it upgrades that one, and checks that the older refuses to install over
-  the newer. Its help says how. The MSI it installs has to be named as the
+  repair and a removal while the frontend runs. Its stand-in for vMix is a
+  copy of `PING.EXE` named `vMix64.exe`, with vMix's uninstall entry, whose
+  start and exit have to open and close the frontend through the tasks.
+  With `-From`, an older MSI, it upgrades that one, and checks that the
+  older refuses to install over the newer. Its help says how. The MSI it installs has to be named as the
   builder names it, since it reads the version from the name.
 - **`.github/workflows/build.yml` builds, signs and releases it,** as
   ChronoTV's does, as Parker decided:

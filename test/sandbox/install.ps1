@@ -1,10 +1,13 @@
 # run.ps1's test, as the sandbox's signed-in user (Windows PowerShell 5.1),
 # whose programs all run elevated. Installs the MSI through its pages, as
-# someone installing it by hand does, and opens the frontend from its Done
-# page; then repairs it, and removes it, while the frontend runs, which has
-# to quit first. With -From, an older MSI, installs that one first, with its
-# frontend running, so that the pages upgrade it, and checks that the older
-# one then refuses to install over it.
+# someone installing it by hand does, beside a stand-in for vMix, and opens
+# the frontend from its Done page; then repairs it, and removes it, while the
+# frontend runs, which has to quit first. Between them, the stand-in's start
+# has to open the frontend, and its exit close it, through the tasks the MSI
+# registers, and silent repairs untick one and keep it unticked. The removal
+# disables the auditing. With -From, an older MSI, installs that one first,
+# with its frontend running, so that the pages upgrade it, and checks that the
+# older one then refuses to install over it.
 param(
     # The MSI's file name, in C:\msi.
     [Parameter(Mandatory)] [string] $Msi,
@@ -69,15 +72,25 @@ try {
         "older: $((Get-Item $Exe).VersionInfo.ProductVersion), running ($($older.Id))"
     }
 
-    # Through the pages, with the clock's checkbox and Done's Open ticked, as
-    # they are by default.
+    Install-FakeVMix
+    if ((Get-Auditing 'Process Creation') -ne 'No Auditing') { throw "Process Creation is audited before setup" }
+
+    # Through the pages, with the clock's checkbox, vMix's two and Done's Open
+    # ticked, as they are by default.
     $setup = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$package`"", '/l*v', "`"$out\msi-install.log`""
     $null = $setup.Handle
     foreach ($title in 'License', 'Privacy') { Push-Button (Wait-Page $setup $title) 'Next' }
     $clock = Wait-Page $setup 'Clock'
     $keep = Find-Control $clock "Keep this computer's clock accurate"
     if ($null -eq $keep -or -not (Test-Checked $keep)) { throw "the Clock page's checkbox is missing or unticked" }
-    Push-Button $clock 'Install'
+    Push-Button $clock 'Next'
+    $vmix = Wait-Page $setup 'vMix'
+    foreach ($label in 'Open srtrelay-sync-frontend when vMix starts', 'Close it when vMix closes') {
+        $box = Find-Control $vmix $label
+        if ($null -eq $box -or -not (Test-Checked $box) -or -not [Win]::IsWindowEnabled($box)) { throw "the vMix page's $label is missing, unticked or grayed out" }
+    }
+    if ($null -eq (Find-Control $vmix "vMix is installed: $VMixExe")) { throw "the vMix page doesn't say where vMix is" }
+    Push-Button $vmix 'Install'
     $done = Wait-Page $setup 'Done' 600
     if ($null -eq (Find-Control $done 'srtrelay-sync-frontend is installed.*')) { throw "the Done page doesn't say it's installed" }
     $open = Find-Control $done 'Open srtrelay-sync-frontend'
@@ -101,26 +114,67 @@ try {
     }
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut).TargetPath
     if ($target -ne $Exe) { throw "the Start menu's shortcut opens $target" }
+    Get-VMixLines 'msi-install.log'
+    $both = 'Close with vMix', 'Open with vMix'
+    Assert-VMixTasks 'the install' $both
     if (-not (Wait-Clock)) { throw 'the clock never passed the check' }
 
     # A repair replaces every file, the frontend's too, so it has to quit
     # first. Where it doesn't, the file is replaced at the next restart, and
-    # msiexec exits with 3010.
+    # msiexec exits with 3010. Silent, it keeps vMix's checkboxes as they
+    # were (CheckVMix in the execute sequence).
     if ((Invoke-Msi '/fa', "`"$package`"" 'msi-repair.log') -ne 0) { throw "the repair didn't finish" }
     Assert-Quit $frontend 'the repair' 'msi-repair.log'
+    Get-VMixLines 'msi-repair.log'
+    Assert-VMixTasks 'the repair' $both
+
+    # vMix's start opens the frontend, through its task, and its exit closes
+    # it. A start beside a running copy does nothing.
+    $fakeVMix = Start-FakeVMix
+    $frontend = Assert-Running "vMix's start"
+    $again = Start-Process $Exe -PassThru -ArgumentList '--start'
+    if (-not (Wait-Exit $again 15)) { throw '--start beside a running copy kept running' }
+    if ((Get-Frontend).Count -ne 1) { throw "--start beside a running copy left $((Get-Frontend).Count) copies" }
+    '--start beside a running copy did nothing'
+    Stop-Process -Id $fakeVMix.Id
+    if (-not (Wait-Exit $frontend 60)) { throw "the frontend still runs after vMix's exit" }
+    "vMix's exit closed the frontend"
+    $task = Get-ScheduledTask -TaskPath $TaskFolder -TaskName 'Open with vMix'
+    "the open task runs for $($task.Principal.GroupId), $($task.Settings.MultipleInstances)"
+
+    # Unticked silently, the open task goes, and a silent repair after it
+    # keeps it unticked. /f ignores properties on the command line
+    # (Microsoft Learn, "Command-Line Options"), so this repair is /i with
+    # REINSTALL.
+    if ((Invoke-Msi '/i', "`"$package`"", 'REINSTALL=ALL', 'REINSTALLMODE=omus', 'OPENWITHVMIX=""' 'msi-repair-untick.log') -ne 0) { throw "the repair that unticks didn't finish" }
+    Get-VMixLines 'msi-repair-untick.log'
+    Assert-VMixTasks 'the repair that unticks' 'Close with vMix'
+    if ((Invoke-Msi '/fa', "`"$package`"" 'msi-repair-again.log') -ne 0) { throw "the repair after it didn't finish" }
+    Get-VMixLines 'msi-repair-again.log'
+    Assert-VMixTasks 'the repair after it' 'Close with vMix'
 
     Start-Process $Shortcut
     $frontend = Assert-Running 'the Start menu'
 
-    # Removed, while it runs: everything goes but its settings and logs.
+    # Removed, while it runs: everything goes but its settings and logs, and
+    # with Disable auditing ticked, the auditing goes too.
     $data = "$env:LOCALAPPDATA\srtrelay-sync-frontend"
     if (-not (Test-Path "$data\log.txt")) { throw "the frontend wrote no log in $data" }
-    if ((Invoke-Msi '/x', "`"$package`"" 'msi-remove.log') -ne 0) { throw "the removal didn't finish" }
+    if ((Invoke-Msi '/x', "`"$package`"", 'DISABLEAUDITING=1' 'msi-remove.log') -ne 0) { throw "the removal didn't finish" }
     Assert-Quit $frontend 'the removal' 'msi-remove.log'
-    foreach ($left in $Folder, $Shortcut) { if (Test-Path $left) { throw "$left is left after the removal" } }
+    Get-VMixLines 'msi-remove.log'
+    foreach ($left in $Folder, $Shortcut, $Record) { if (Test-Path $left) { throw "$left is left after the removal" } }
     if (@(Get-Installed).Count -ne 0) { throw 'the removal left the frontend listed as installed' }
     if (-not (Test-Path "$data\log.txt")) { throw "the removal took $data" }
-    'removed, but for its settings and logs'
+    if ((Get-VMixTasks).Count -ne 0) { throw "the removal left the tasks $((Get-VMixTasks) -join ', ')" }
+    $scheduler = New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    $folderLeft = try { $null = $scheduler.GetFolder($TaskFolder.TrimEnd('\')); $true } catch { $false }
+    if ($folderLeft) { throw "the removal left Task Scheduler's folder $TaskFolder" }
+    foreach ($name in $Subcategories.Keys) {
+        if ((Get-Auditing $name) -ne 'No Auditing') { throw "$name is still audited after the removal disabled it" }
+    }
+    'removed, but for its settings and logs, with the auditing disabled'
 
     if ($From) {
         if ((Invoke-Msi '/i', "`"$package`"" 'msi-reinstall.log') -ne 0) { throw "the MSI didn't install again" }

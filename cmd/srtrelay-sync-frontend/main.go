@@ -1,7 +1,11 @@
 // Command srtrelay-sync-frontend is the frontend's tray application (AGENTS.md, "Scope").
 //
-// With --quit, it asks the running copy to quit, as the task that closes it when vMix closes
-// does, and exits.
+// One copy runs on the computer. Started while one runs in this session, it opens that copy's
+// window and exits; while one runs in another session, it says so and exits.
+//
+// With --start, it starts unless a copy runs anywhere on the computer, and otherwise exits
+// without a word or a window, as the task that opens it when vMix starts runs it. With --quit,
+// it asks the running copy to quit, as the task that closes it when vMix closes does, and exits.
 package main
 
 // The icons first, which go-winres then builds into the program with the manifest and the
@@ -31,15 +35,36 @@ const (
 	quitEvent = `Local\srtrelay-sync-frontend.quit`
 )
 
+// runningMutex is held by the running copy, in the namespace every session shares, so that a copy
+// started in another session finds it: the port and the pipe it takes are the computer's, not the
+// session's.
+const runningMutex = `Global\srtrelay-sync-frontend`
+
+// The flags that the installer's tasks run the frontend with (AGENTS.md, "Scope"), which the
+// custom actions name too (crates/srtrelay-sync-frontend-msi-ca/src/vmix.rs).
+const (
+	startFlag = "start"
+	quitFlag  = "quit"
+)
+
+// errElsewhere is why a copy started while another runs in another session exits.
+var errElsewhere = errors.New("srtrelay-sync-frontend is already running for another user of this computer")
+
 func main() {
-	quit := flag.Bool("quit", false, "ask the running copy to quit, and exit")
+	start := flag.Bool(startFlag, false, "start unless a copy runs, opening no window, and otherwise exit")
+	quit := flag.Bool(quitFlag, false, "ask the running copy to quit, and exit")
 	flag.Parse()
 	if *quit {
 		// Nothing to quit if no copy runs.
 		signal(quitEvent)
 		return
 	}
-	if err := run(); err != nil {
+	err := run(*start)
+	if *start && errors.Is(err, errElsewhere) {
+		// The task asks only that a copy run, and one does.
+		return
+	}
+	if err != nil {
 		slog.Error("exiting", "error", err)
 		// Sends the error, which os.Exit wouldn't wait for.
 		diagnostics.Stop()
@@ -78,17 +103,47 @@ func createEvent(name string) (windows.Handle, bool, error) {
 	return h, true, nil
 }
 
-func run() error {
+// claimRunning creates runningMutex, and returns errElsewhere if a copy in another session holds
+// it already: one of another user's, whose mutex this user may not open, or this user's own.
+func claimRunning() (windows.Handle, error) {
+	p, err := windows.UTF16PtrFromString(runningMutex)
+	if err != nil {
+		return 0, err
+	}
+	h, err := windows.CreateMutex(nil, false, p)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		windows.CloseHandle(h)
+		return 0, errElsewhere
+	} else if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return 0, errElsewhere
+	} else if err != nil {
+		return 0, err
+	}
+	return h, nil
+}
+
+// run runs the frontend, unless a copy runs already. start says that it was started with
+// --start, which opens no copy's window.
+func run(start bool) error {
 	show, first, err := createEvent(showEvent)
 	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(show)
 	if !first {
-		// The running copy opens its window instead.
-		windows.SetEvent(show)
+		// The running copy opens its window instead, unless the task started this one.
+		if !start {
+			windows.SetEvent(show)
+		}
 		return nil
 	}
+	// Before anything of this copy's own, such as its log, which another copy of the same user's
+	// may be writing.
+	running, err := claimRunning()
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(running)
 	quit, _, err := createEvent(quitEvent)
 	if err != nil {
 		return err

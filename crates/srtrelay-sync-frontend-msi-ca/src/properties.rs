@@ -29,6 +29,24 @@ pub(crate) const USE_CLOUDFLARE: &str = "USECLOUDFLARE";
 /// recommended)".
 pub(crate) const RESET_CLOCK: &str = "RESETCLOCK";
 
+/// The vMix page's checkboxes, "Open srtrelay-sync-frontend when vMix starts"
+/// and "Close it when vMix closes", ticked by default, which CheckVMix sets
+/// as ApplyVMix last recorded them.
+pub(crate) const OPEN_WITH_VMIX: &str = "OPENWITHVMIX";
+pub(crate) const CLOSE_WITH_VMIX: &str = "CLOSEWITHVMIX";
+
+/// Set by CheckVMix to vMix's program, where vMix is installed, which the
+/// pages' conditions read.
+pub(crate) const VMIX_EXE: &str = "VMIXEXE";
+
+/// For the diagnostics: the remove path's "Disable auditing of processes (not
+/// recommended)".
+pub(crate) const DISABLE_AUDITING: &str = "DISABLEAUDITING";
+
+/// Windows Installer's own: what a deferred action is given, which a property
+/// of the action's name sets.
+pub(crate) const CUSTOM_ACTION_DATA: &str = "CustomActionData";
+
 /// Set by the package's Upgrade table: an older version to replace, and a
 /// newer one, which refuses the install.
 pub(crate) const OLDER_FOUND: &str = "OLDERFOUND";
@@ -48,12 +66,16 @@ pub(crate) const UPGRADING: &str = "UPGRADINGPRODUCTCODE";
 /// what the searches found, none of it identifying. The clock's state is the
 /// `clock` context's (`srtrelay_sync_frontend_diagnostics::clock`), not
 /// CheckClock's properties, which the execute sequence doesn't get.
-pub(crate) const FACTS: [(&str, &str); 9] = [
+pub(crate) const FACTS: [(&str, &str); 13] = [
     ("upgrading", UPGRADING),
     ("fix_clock", FIX_CLOCK),
     ("cloudflare_offered", CLOUDFLARE_OFFER),
     ("use_cloudflare", USE_CLOUDFLARE),
     ("reset_clock", RESET_CLOCK),
+    ("vmix_found", VMIX_EXE),
+    ("open_with_vmix", OPEN_WITH_VMIX),
+    ("close_with_vmix", CLOSE_WITH_VMIX),
+    ("disable_auditing", DISABLE_AUDITING),
     ("x64_found", X64_FOUND),
     ("avx2_found", AVX2_FOUND),
     ("older_found", OLDER_FOUND),
@@ -245,6 +267,10 @@ mod tests {
                 "cloudflare_offered",
                 "use_cloudflare",
                 "reset_clock",
+                "vmix_found",
+                "open_with_vmix",
+                "close_with_vmix",
+                "disable_auditing",
                 "x64_found",
                 "avx2_found",
                 "older_found",
@@ -259,6 +285,10 @@ mod tests {
                 "CLOUDFLAREOFFER",
                 "USECLOUDFLARE",
                 "RESETCLOCK",
+                "VMIXEXE",
+                "OPENWITHVMIX",
+                "CLOSEWITHVMIX",
+                "DISABLEAUDITING",
                 "X64FOUND",
                 "AVX2FOUND",
                 "OLDERFOUND",

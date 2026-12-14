@@ -3,7 +3,8 @@
 //! The actions themselves: what each finds, changes and reports (ChronoTV's
 //! AGENTS.md, "Keeping the clock accurate" and "Diagnostics"), and what every
 //! action shares ([`Action`]). `lib.rs` says when Windows Installer runs
-//! each, and has their entry points. QuitFrontend is `frontend.rs`'s.
+//! each, and has their entry points. QuitFrontend is `frontend.rs`'s, and the
+//! vMix actions are `vmix.rs`'s.
 //!
 //! None fails the install: what one can't do it says in the install's log
 //! (`msiexec /l*v`) and to the diagnostics, and goes on.
@@ -132,7 +133,7 @@ impl<'a> Action<'a> {
         (state, complete)
     }
 
-    fn set_number(&mut self, key: &str, name: &str, value: u32) {
+    pub(crate) fn set_number(&mut self, key: &str, name: &str, value: u32) {
         if let Err(error) = windows::set_number(key, name, value) {
             self.fail(Failure::SetNumber { key, name, value, error });
         }

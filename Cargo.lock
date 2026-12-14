@@ -588,6 +588,7 @@ version = "0.0.0"
 dependencies = [
  "srtrelay-sync-frontend-diagnostics",
  "srtrelay-sync-frontend-timesync",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

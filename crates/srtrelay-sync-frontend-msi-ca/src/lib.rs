@@ -2,12 +2,14 @@
 
 //! The installer's custom actions, which Windows Installer runs from this DLL:
 //! the installer's half of keeping the clock accurate, which takes the
-//! administrator rights only it has, a check of the processor, and quitting
-//! the frontend that runs in the installing user's session. They're
-//! ChronoTV's (`crates/chronotv-msi-ca` there), copied rather than shared, as
-//! Parker decided (AGENTS.md, "Scope"), and ChronoTV's AGENTS.md, "Keeping
-//! the clock accurate," says what the clock's take and why. The package's
-//! `CustomAction` table (`installer/`) names each by its entry point here.
+//! administrator rights only it has, a check of the processor, quitting the
+//! frontend that runs in the installing user's session, and the tasks that
+//! open and close the frontend with vMix. The clock's, the processor's and
+//! the install's ending are ChronoTV's (`crates/chronotv-msi-ca` there),
+//! copied rather than shared, as Parker decided (AGENTS.md, "Scope"), and
+//! ChronoTV's AGENTS.md, "Keeping the clock accurate," says what the clock's
+//! take and why. The package's `CustomAction` table (`installer/`) names each
+//! by its entry point here.
 //!
 //! - [`CheckProcessor`], before the launch conditions: whether this is an
 //!   x86-64 PC, and whether its processor has AVX2, which the frontend is
@@ -39,14 +41,28 @@
 //!   installing user's session to quit, as `srtrelay-sync-frontend.exe
 //!   --quit` does, and waits for it (`frontend.rs`), so that its file is free
 //!   to replace or remove, and its tray icon goes with it.
+//! - [`CheckVMix`], before the pages, or in the execute sequence where they
+//!   don't run: whether vMix is installed, for the pages to say so and gray
+//!   out its checkboxes where it isn't, and which of them ApplyVMix last left
+//!   unticked (`vmix.rs`).
+//! - [`ApplyVMix`], at install, repair and upgrade: the auditing and the task
+//!   for each of "Open srtrelay-sync-frontend when vMix starts" and "Close it
+//!   when vMix closes" that's ticked, and no task for each that isn't.
+//! - [`RemoveVMix`], as srtrelay-sync-frontend is removed: both tasks, and
+//!   ApplyVMix's record of them.
+//! - [`DisableAuditing`], when "Disable auditing of processes (not
+//!   recommended)" is ticked as srtrelay-sync-frontend is removed: no
+//!   auditing of processes starting and exiting, as Windows ships it.
 //!
-//! ApplyClock, ApplyServer and ResetClock run deferred, as SYSTEM, and check
-//! for themselves: they read no properties. QuitFrontend runs immediately,
-//! as the installing user, in their session, where the frontend's named
-//! event is. None fails the install: what one can't do it says in the
-//! install's log (`msiexec /l*v`).
+//! ApplyClock, ApplyServer, ResetClock, ApplyVMix, RemoveVMix and
+//! DisableAuditing run deferred, as SYSTEM, and check for themselves: they
+//! read no properties, but for ApplyVMix's choices, which SetApplyVMix
+//! (`installer/`) gives it as its CustomActionData. QuitFrontend runs
+//! immediately, as the installing user, in their session, where the
+//! frontend's named event is. None fails the install: what one can't do it
+//! says in the install's log (`msiexec /l*v`).
 //!
-//! ApplyClock and ApplyServer have no rollback action: they're the last
+//! None of the deferred actions has a rollback action: they're the last
 //! actions before `InstallFinalize`, so only cancelling during one would roll
 //! the install back around it, and its settings are then left as it made
 //! them.
@@ -81,8 +97,9 @@
 //! Installer loads this DLL on a processor without AVX2 too, where it refuses
 //! the install. So nothing here may need either.
 //!
-//! Only `install.rs`, which calls Windows Installer, and `windows.rs`, which
-//! calls Windows, have `unsafe`.
+//! Only `install.rs`, which calls Windows Installer, `windows.rs`, which
+//! calls Windows, and `scheduler.rs`, which calls Task Scheduler, have
+//! `unsafe`.
 
 // Windows Installer's alone, so empty on any other platform.
 #![cfg(windows)]
@@ -98,6 +115,9 @@ mod profile;
 mod properties;
 #[forbid(unsafe_code)]
 mod report;
+mod scheduler;
+#[forbid(unsafe_code)]
+mod vmix;
 mod windows;
 
 use srtrelay_sync_frontend_diagnostics as diagnostics;
@@ -214,6 +234,51 @@ pub unsafe extern "system" fn ResetClock(install: MSIHANDLE) -> u32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn QuitFrontend(install: MSIHANDLE) -> u32 {
     run(install, frontend::quit_frontend)
+}
+
+/// Before the pages, in the UI sequence, or in the execute sequence where
+/// the UI sequence doesn't run: sets `VMIXEXE` where vMix is installed, and
+/// unticks `OPENWITHVMIX` and `CLOSEWITHVMIX` where ApplyVMix last left them
+/// unticked, or both where vMix isn't installed.
+///
+/// # Safety
+///
+/// Windows Installer calls it, with the install's handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CheckVMix(install: MSIHANDLE) -> u32 {
+    run(install, vmix::check_vmix)
+}
+
+/// Deferred, as SYSTEM: the vMix tasks that are ticked, and their auditing,
+/// and no task for those that aren't.
+///
+/// # Safety
+///
+/// Windows Installer calls it, with the install's handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ApplyVMix(install: MSIHANDLE) -> u32 {
+    run(install, vmix::apply_vmix)
+}
+
+/// Deferred, as SYSTEM, as srtrelay-sync-frontend is removed: no vMix tasks.
+///
+/// # Safety
+///
+/// Windows Installer calls it, with the install's handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RemoveVMix(install: MSIHANDLE) -> u32 {
+    run(install, vmix::remove_vmix)
+}
+
+/// Deferred, as SYSTEM, as srtrelay-sync-frontend is removed: no auditing of
+/// processes starting and exiting.
+///
+/// # Safety
+///
+/// Windows Installer calls it, with the install's handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DisableAuditing(install: MSIHANDLE) -> u32 {
+    run(install, vmix::disable_auditing)
 }
 
 /// After `InstallFinalize`, in the execute sequence, whatever the UI.

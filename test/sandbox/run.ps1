@@ -8,13 +8,18 @@ In the sandbox:
 
 1. setup.ps1, as SYSTEM, turns Smart App Control off and sets DO_NOT_TRACK,
    so that an MSI built with a DSN reports nothing.
-2. install.ps1, as the sandbox's user, installs the MSI through its pages,
-   whose Done page opens the frontend, and waits for the clock to pass the
-   check. Then, with the frontend running each time, it repairs the MSI and
-   removes it, and the frontend has to quit first, for a run that needs no
-   restart. With -From, an older MSI, it installs that one first, with its
-   frontend running, so that the pages upgrade it, and checks that the
-   older one then refuses to install over it.
+2. install.ps1, as the sandbox's user, makes a stand-in for vMix (ping, as
+   vMix64.exe, with vMix's uninstall entry), installs the MSI through its
+   pages, whose Done page opens the frontend, checks the tasks that open and
+   close it with vMix, and waits for the clock to pass the check. Then, with
+   the frontend running each time, it repairs the MSI and removes it, and
+   the frontend has to quit first, for a run that needs no restart. Between
+   them, the stand-in's start has to open the frontend and its exit close
+   it, and silent repairs untick a task and keep it unticked; the removal
+   disables the auditing the tasks took. With -From, an older MSI, it
+   installs that one first, with its frontend running, so that the pages
+   upgrade it, and checks that the older one then refuses to install over
+   it.
 
 It runs out of sight: it starts itself again on a desktop that nothing
 shows, where Windows Sandbox's window opens too (host.ps1), and stops what

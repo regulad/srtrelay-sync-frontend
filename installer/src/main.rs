@@ -65,6 +65,16 @@
 //! alone. Removing with "Reset time settings (not recommended)" ticked
 //! (`RESETCLOCK=1`) resets Windows Time's settings.
 //!
+//! **vMix** (AGENTS.md, "Scope"): with "Open srtrelay-sync-frontend when
+//! vMix starts" and "Close it when vMix closes" ticked, as they are by
+//! default (`OPENWITHVMIX`, `CLOSEWITHVMIX`), the custom actions register a
+//! scheduled task for each, and turn on the auditing of processes starting or
+//! exiting that triggers it, at install, repair and upgrade; an unticked one's
+//! task is deleted. Where vMix isn't installed, nothing changes. A repair or
+//! upgrade unticks a checkbox that was unticked before, a silent one too.
+//! Removing deletes the tasks; with "Disable auditing (not recommended)"
+//! ticked (`DISABLEAUDITING=1`), it turns that auditing off.
+//!
 //! Started by hand, it shows its own pages ([`ui`]); silent installs show
 //! none. After an install or upgrade, its Done page offers to open the
 //! frontend, ticked ([`LAUNCH_FRONTEND`]): its Finish starts it ([`LAUNCH`])
@@ -144,6 +154,35 @@ pub const CLOUDFLARE_OFFER: &str = "CLOUDFLAREOFFER";
 /// "Use Cloudflare's time server", the offer's checkbox, ticked by default.
 pub const USE_CLOUDFLARE: &str = "USECLOUDFLARE";
 
+/// "Open srtrelay-sync-frontend when vMix starts" and "Close it when vMix
+/// closes", ticked by default.
+pub const OPEN_WITH_VMIX: &str = "OPENWITHVMIX";
+pub const CLOSE_WITH_VMIX: &str = "CLOSEWITHVMIX";
+/// Set by `CheckVMix` to vMix's program, where vMix is installed.
+pub const VMIX_EXE: &str = "VMIXEXE";
+/// "Disable auditing (not recommended)", on removal.
+pub const DISABLE_AUDITING: &str = "DISABLEAUDITING";
+/// The custom actions that find vMix, apply the vMix checkboxes, remove the
+/// tasks, and turn the auditing off.
+const CHECK_VMIX: &str = "CheckVMix";
+pub const APPLY_VMIX: &str = "ApplyVMix";
+pub const REMOVE_VMIX: &str = "RemoveVMix";
+pub const DISABLE_AUDITING_ACTION: &str = "DisableAuditing";
+/// The custom action that gives ApplyVMix the checkboxes and the frontend's
+/// path, as its CustomActionData: each checkbox's property, `1` or empty,
+/// then the path, joined by `|` (`Choices` in the custom actions'
+/// `vmix.rs`).
+const SET_APPLY_VMIX: &str = "SetApplyVMix";
+/// Custom action type 51, `msidbCustomActionTypeTextData` +
+/// `msidbCustomActionTypeProperty`: sets the property its Source names to
+/// its Target, formatted (Microsoft Learn, "Custom Action Type 51"), for
+/// which fe-msi-kit has no constant.
+const CA_SET_PROPERTY: i32 = 51;
+/// Where the InstallUISequence didn't run, which it does at full and reduced
+/// UI only (Microsoft Learn, "InstallUISequence Table"): a basic or silent
+/// install, such as winget's.
+const NO_UI_SEQUENCE: &str = "UILevel < 4";
+
 /// The property recording the frontend's version, for winget's manifests:
 /// the ProductVersion can't be it (`date_product_version`), as ChronoTV's
 /// `ChronoTVVersion` records ChronoTV's.
@@ -207,9 +246,12 @@ fn tables(
     let mut all = ui.into_tables();
 
     let mut property = schema::property();
-    // Set in the UI (FindRelatedProducts, the checkboxes), used by the
-    // elevated part.
-    let secure = format!("OLDERFOUND;NEWERFOUND;{FIX_CLOCK};{USE_CLOUDFLARE};{RESET_CLOCK}");
+    // Set in the UI (FindRelatedProducts, the checkboxes, CheckVMix), used by
+    // the elevated part: VMIXEXE only by the diagnostics of how setup ended.
+    let secure = format!(
+        "OLDERFOUND;NEWERFOUND;{FIX_CLOCK};{USE_CLOUDFLARE};{RESET_CLOCK};{OPEN_WITH_VMIX};{CLOSE_WITH_VMIX};\
+         {DISABLE_AUDITING};{VMIX_EXE}"
+    );
     for (k, v) in [
         (VERSION_PROPERTY, version),
         ("ProductCode", product_code),
@@ -225,6 +267,8 @@ fn tables(
         ("ARPURLINFOABOUT", REPOSITORY),
         (FIX_CLOCK, "1"),
         (USE_CLOUDFLARE, "1"),
+        (OPEN_WITH_VMIX, "1"),
+        (CLOSE_WITH_VMIX, "1"),
         (LAUNCH_FRONTEND, "1"),
         ("SecureCustomProperties", &secure),
     ] {
@@ -299,13 +343,26 @@ fn tables(
     for (action, kind) in [
         ("CheckProcessor", CA_DLL),
         ("CheckClock", CA_DLL),
+        (CHECK_VMIX, CA_DLL),
         (QUIT, CA_DLL),
         ("ApplyClock", elevated),
         ("ApplyServer", elevated),
         ("ResetClock", elevated),
+        (APPLY_VMIX, elevated),
+        (REMOVE_VMIX, elevated),
+        (DISABLE_AUDITING_ACTION, elevated),
     ] {
         custom_action.row(vec![s(action), n(kind), s(CUSTOM_ACTIONS), s(action), None]);
     }
+    // ApplyVMix's CustomActionData, as `Choices::read` in the custom actions'
+    // `vmix.rs` reads it.
+    custom_action.row(vec![
+        s(SET_APPLY_VMIX),
+        n(CA_SET_PROPERTY),
+        s(APPLY_VMIX),
+        s(&format!("[{OPEN_WITH_VMIX}]|[{CLOSE_WITH_VMIX}]|[#{}]", file_key(FRONTEND))),
+        None,
+    ]);
     // Their return value isn't checked: a report never fails setup.
     for action in [FINISHED, FAILED, CANCELLED] {
         custom_action.row(vec![s(action), n(CA_DLL | CA_CONTINUE), s(CUSTOM_ACTIONS), s(action), None]);
@@ -358,8 +415,9 @@ fn tables(
         // In both sequences: silent installations skip this one.
         ("CheckProcessor", None, 75),
         ("LaunchConditions", None, 100),
-        // After LaunchConditions, before the pages, which show what it found.
+        // After LaunchConditions, before the pages, which show what they found.
         ("CheckClock", None, 150),
+        (CHECK_VMIX, None, 160),
         ("CostInitialize", None, 800),
         ("FileCost", None, 900),
         ("CostFinalize", None, 1000),
@@ -375,7 +433,12 @@ fn tables(
     // whose page doesn't.
     let server = format!("{USE_CLOUDFLARE} AND NOT Installed");
     // Not when an upgrade removes the old version.
-    let reset = format!("{RESET_CLOCK} AND REMOVE~=\"ALL\" AND NOT UPGRADINGPRODUCTCODE");
+    let removing = "REMOVE~=\"ALL\" AND NOT UPGRADINGPRODUCTCODE";
+    let reset = format!("{RESET_CLOCK} AND {removing}");
+    // At install, repair and upgrade, whichever is ticked: ApplyVMix deletes
+    // the task of a checkbox that isn't.
+    let apply_vmix = "NOT REMOVE~=\"ALL\"";
+    let disable_auditing = format!("{DISABLE_AUDITING} AND {removing}");
     all.push(sequence(
         "InstallExecuteSequence",
         &[
@@ -383,6 +446,9 @@ fn tables(
             ("AppSearch", None, 50),
             ("CheckProcessor", None, 75),
             ("LaunchConditions", None, 100),
+            // Only where the pages' sequence didn't run it: here, it would
+            // untick what the operator ticked there.
+            (CHECK_VMIX, Some(NO_UI_SEQUENCE), 160),
             ("ValidateProductID", None, 700),
             ("CostInitialize", None, 800),
             ("FileCost", None, 900),
@@ -417,6 +483,12 @@ fn tables(
             // After ApplyClock, which gives a clock that fails Cloudflare's
             // server itself.
             ("ApplyServer", Some(&server), 6595),
+            // Immediate, as it's sequenced, and then ApplyVMix, deferred,
+            // with what it set.
+            (SET_APPLY_VMIX, Some(apply_vmix), 6596),
+            (APPLY_VMIX, Some(apply_vmix), 6597),
+            (REMOVE_VMIX, Some(removing), 6598),
+            (DISABLE_AUDITING_ACTION, Some(&disable_auditing), 6599),
             ("InstallFinalize", None, 6600),
             // How it ended, for the diagnostics, as ChronoTV's: finished,
             // whatever the UI; with no full UI, failed or cancelled as the
@@ -699,19 +771,34 @@ mod tests {
         let properties = std::fs::read_to_string(crate_source.join("properties.rs")).unwrap();
         let entry_points = std::fs::read_to_string(crate_source.join("lib.rs")).unwrap();
         let frontend = std::fs::read_to_string(crate_source.join("frontend.rs")).unwrap();
-        for p in
-            [X64_FOUND, AVX2_FOUND, FIX_CLOCK, CLOCK_OK, CLOCK_POLICY, CLOUDFLARE_OFFER, USE_CLOUDFLARE, RESET_CLOCK]
-        {
+        for p in [
+            X64_FOUND,
+            AVX2_FOUND,
+            FIX_CLOCK,
+            CLOCK_OK,
+            CLOCK_POLICY,
+            CLOUDFLARE_OFFER,
+            USE_CLOUDFLARE,
+            RESET_CLOCK,
+            OPEN_WITH_VMIX,
+            CLOSE_WITH_VMIX,
+            VMIX_EXE,
+            DISABLE_AUDITING,
+        ] {
             assert!(properties.contains(&format!("\"{p}\"")), "properties.rs doesn't name {p}");
         }
         let custom_action = rows(&all(), "CustomAction").to_vec();
         for action in [
             "CheckProcessor",
             "CheckClock",
+            CHECK_VMIX,
             QUIT,
             "ApplyClock",
             "ApplyServer",
             "ResetClock",
+            APPLY_VMIX,
+            REMOVE_VMIX,
+            DISABLE_AUDITING_ACTION,
             FINISHED,
             FAILED,
             CANCELLED,
@@ -800,13 +887,77 @@ mod tests {
             })
             .map(|r| r[0].as_deref().unwrap())
             .collect();
-        assert_eq!(later, ["ResetClock", "ApplyClock", "ApplyServer", "InstallFinalize"]);
+        assert_eq!(
+            later,
+            [
+                "ResetClock",
+                "ApplyClock",
+                "ApplyServer",
+                SET_APPLY_VMIX,
+                APPLY_VMIX,
+                REMOVE_VMIX,
+                DISABLE_AUDITING_ACTION,
+                "InstallFinalize"
+            ]
+        );
         // CheckClock runs before the pages, in the UI only.
         let ui = rows(&all, "InstallUISequence");
         let check = ui.iter().find(|r| r[0] == s("CheckClock")).unwrap();
         let first = ui.iter().find(|r| r[0] == s(ui::FIRST)).unwrap();
         assert!(check[2].as_deref().unwrap().parse::<i32>().unwrap() < first[2].as_deref().unwrap().parse().unwrap());
         assert!(!execute.iter().any(|r| r[0] == s("CheckClock")));
+    }
+
+    /// Both vMix tasks are ticked by default; ApplyVMix applies the
+    /// checkboxes at install, repair and upgrade, from what SetApplyVMix gives
+    /// it; RemoveVMix runs on removal, and DisableAuditing only when asked,
+    /// never an upgrade's. CheckVMix runs before the pages, and in the execute
+    /// sequence only where they don't run.
+    #[test]
+    fn the_vmix_actions_run_when_asked() {
+        let all = all();
+        let property = rows(&all, "Property");
+        for p in [OPEN_WITH_VMIX, CLOSE_WITH_VMIX] {
+            assert!(property.iter().any(|r| r[0] == s(p) && r[1] == s("1")), "{p} isn't ticked");
+        }
+        assert!(!property.iter().any(|r| r[0] == s(DISABLE_AUDITING) || r[0] == s(VMIX_EXE)));
+        let secure = property.iter().find(|r| r[0] == s("SecureCustomProperties")).unwrap();
+        for p in [OPEN_WITH_VMIX, CLOSE_WITH_VMIX, DISABLE_AUDITING, VMIX_EXE] {
+            assert!(secure[1].as_deref().unwrap().split(';').any(|x| x == p), "{p} isn't secure");
+        }
+
+        let custom_action = rows(&all, "CustomAction");
+        let set = custom_action.iter().find(|r| r[0] == s(SET_APPLY_VMIX)).unwrap();
+        assert_eq!(
+            set[1..4],
+            [n(51), s(APPLY_VMIX), s("[OPENWITHVMIX]|[CLOSEWITHVMIX]|[#srtrelay_sync_frontend.exe]")]
+        );
+        for action in [APPLY_VMIX, REMOVE_VMIX, DISABLE_AUDITING_ACTION] {
+            let row = custom_action.iter().find(|r| r[0] == s(action)).unwrap();
+            assert_eq!(row[1], n(CA_DLL | CA_DEFERRED | CA_NO_IMPERSONATE), "{action}");
+        }
+        let check = custom_action.iter().find(|r| r[0] == s(CHECK_VMIX)).unwrap();
+        assert_eq!(check[1], n(CA_DLL));
+
+        let execute = rows(&all, "InstallExecuteSequence");
+        let at = |action: &str| execute.iter().find(|r| r[0] == s(action)).unwrap_or_else(|| panic!("no {action}"));
+        let not_removing = s("NOT REMOVE~=\"ALL\"");
+        assert_eq!((at(SET_APPLY_VMIX)[1].clone(), at(APPLY_VMIX)[1].clone()), (not_removing.clone(), not_removing));
+        assert_eq!(at(REMOVE_VMIX)[1], s("REMOVE~=\"ALL\" AND NOT UPGRADINGPRODUCTCODE"));
+        assert_eq!(
+            at(DISABLE_AUDITING_ACTION)[1],
+            s("DISABLEAUDITING AND REMOVE~=\"ALL\" AND NOT UPGRADINGPRODUCTCODE")
+        );
+        let number = |action: &str| -> i32 { at(action)[2].as_deref().unwrap().parse().unwrap() };
+        assert!(number(SET_APPLY_VMIX) < number(APPLY_VMIX));
+
+        let ui = rows(&all, "InstallUISequence");
+        let in_ui = ui.iter().find(|r| r[0] == s(CHECK_VMIX)).unwrap();
+        let first = ui.iter().find(|r| r[0] == s(ui::FIRST)).unwrap();
+        assert_eq!(in_ui[1], None);
+        assert!(in_ui[2].as_deref().unwrap().parse::<i32>().unwrap() < first[2].as_deref().unwrap().parse().unwrap());
+        assert_eq!(at(CHECK_VMIX)[1], s("UILevel < 4"));
+        assert!(number(CHECK_VMIX) < number(SET_APPLY_VMIX));
     }
 
     /// The processor is checked before the launch conditions, in both

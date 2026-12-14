@@ -153,3 +153,71 @@ function Invoke-Msi([string[]] $Arguments, [string] $Log, [int] $Minutes = 10) {
 function Get-QuitLines([string] $Log) {
     Select-String -Path "$out\$Log" -Pattern '^QuitFrontend: ' | ForEach-Object { $_.Line.Trim() }
 }
+
+# The vMix actions' lines in an install's log.
+function Get-VMixLines([string] $Log) {
+    Select-String -Path "$out\$Log" -Pattern '^(CheckVMix|ApplyVMix|RemoveVMix|DisableAuditing): ' |
+        ForEach-Object { $_.Line.Trim() }
+}
+
+# A stand-in for vMix, which the sandbox doesn't have: Windows' ping, as
+# vMix64.exe where vMix's installer puts it, with vMix's uninstall entry in
+# the registry's 32-bit view naming its folder (crates/srtrelay-sync-frontend-
+# msi-ca/src/vmix.rs). Run, it pings for $PingSeconds, as long as a test
+# needs vMix to run, and its start and exit are what the tasks wait for.
+$VMixFolder = 'C:\Program Files (x86)\vMix\'
+$VMixExe = "${VMixFolder}vMix64.exe"
+$VMixEntry = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{93D664E9-E81E-4277-9E90-6CDABAC7208F}_is1'
+$TaskFolder = '\srtrelay-sync-frontend\'
+$Record = 'HKLM:\SOFTWARE\srtrelay-sync-frontend'
+# Audit Process Creation's and Audit Process Termination's GUIDs (Microsoft
+# Learn, "Auditing Constants"), which name them in any language.
+$Subcategories = @{
+    'Process Creation'    = '{0CCE922B-69AE-11D9-BED3-505054503030}'
+    'Process Termination' = '{0CCE922C-69AE-11D9-BED3-505054503030}'
+}
+
+function Install-FakeVMix {
+    New-Item -ItemType Directory -Force $VMixFolder | Out-Null
+    Copy-Item "$env:SystemRoot\System32\PING.EXE" $VMixExe
+    New-Item -Force $VMixEntry | Out-Null
+    New-ItemProperty $VMixEntry -Name InstallLocation -Value $VMixFolder | Out-Null
+    New-ItemProperty $VMixEntry -Name DisplayName -Value 'vMix (stand-in)' | Out-Null
+}
+
+# Starts the stand-in, for $Seconds at most.
+function Start-FakeVMix([int] $Seconds = 600) {
+    Start-Process $VMixExe -PassThru -WindowStyle Hidden -ArgumentList '-n', $Seconds, '127.0.0.1'
+}
+
+# The tasks in the frontend's folder, by name.
+function Get-VMixTasks {
+    @(Get-ScheduledTask -TaskPath $TaskFolder -ErrorAction SilentlyContinue | ForEach-Object TaskName | Sort-Object)
+}
+
+# What the audit policy audits for $Name, as auditpol says it: `Success`,
+# `No Auditing`, and so on.
+function Get-Auditing([string] $Name) {
+    $csv = auditpol.exe /get "/subcategory:$($Subcategories[$Name])" /r
+    if ($LASTEXITCODE -ne 0) { throw "auditpol couldn't read $Name ($LASTEXITCODE)" }
+    ($csv | Where-Object { $_ } | ConvertFrom-Csv).'Inclusion Setting'
+}
+
+# Fails unless the frontend's folder holds exactly the tasks $Expected, and
+# ApplyVMix recorded that, with each one's auditing on.
+function Assert-VMixTasks([string] $When, [string[]] $Expected) {
+    $tasks = Get-VMixTasks
+    "after ${When}: tasks: $($tasks -join ', ')" | Out-Host
+    if (($tasks -join '|') -ne (($Expected | Sort-Object) -join '|')) { throw "after $When, the tasks are $($tasks -join ', '), not $($Expected -join ', ')" }
+    $recorded = Get-ItemProperty $Record -ErrorAction SilentlyContinue
+    foreach ($pair in @(('Open with vMix', 'OpenWithVMix', 'Process Creation'), ('Close with vMix', 'CloseWithVMix', 'Process Termination'))) {
+        $want = [int]($Expected -contains $pair[0])
+        if ($null -eq $recorded -or $recorded.($pair[1]) -ne $want) { throw "after $When, $($pair[1]) isn't recorded as $want" }
+        if ($want -and (Get-Auditing $pair[2]) -notmatch '^Success') { throw "after $When, $($pair[2]) doesn't audit successes" }
+    }
+}
+
+# Waits up to $Seconds for $Process to exit, and says whether it did.
+function Wait-Exit([Diagnostics.Process] $Process, [int] $Seconds = 30) {
+    $Process.WaitForExit($Seconds * 1000)
+}

@@ -1,6 +1,6 @@
 [package]
 name = "srtrelay-sync-frontend-msi-ca"
-description = "The custom actions srtrelay-sync-frontend's MSI runs from a DLL: the processor's and the clock's checks, Windows Time's settings, quitting the frontend, and the installer's diagnostics"
+description = "The custom actions srtrelay-sync-frontend's MSI runs from a DLL: the processor's and the clock's checks, Windows Time's settings, quitting the frontend, the tasks that open and close it with vMix, and the installer's diagnostics"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,10 +19,19 @@ crate-type = ["cdylib"]
 [target.'cfg(windows)'.dependencies]
 srtrelay-sync-frontend-diagnostics.workspace = true
 srtrelay-sync-frontend-timesync.workspace = true
+# Task Scheduler's COM interfaces, which windows-sys has no bindings for
+# (scheduler.rs).
+windows = { workspace = true, features = [
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Variant",
+] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
+    "Win32_Security_Authentication_Identity",
     "Win32_Storage_FileSystem",
     "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_Diagnostics_ToolHelp",

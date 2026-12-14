@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"regexp"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 // dateVersion is the frontend's version, its release's date (AGENTS.md, "Scope"): YYYY.M.D
@@ -51,5 +54,34 @@ func TestQuitEventMatchesInstaller(t *testing.T) {
 	want := regexp.MustCompile(`const QUIT_EVENT: &str = r"` + regexp.QuoteMeta(quitEvent) + `";`)
 	if !want.Match(source) {
 		t.Errorf("crates/srtrelay-sync-frontend-msi-ca/src/frontend.rs doesn't define QUIT_EVENT as %q", quitEvent)
+	}
+}
+
+// TestFlagsMatchInstaller holds the tasks the installer registers, which open the frontend when
+// vMix starts and close it when vMix closes, to the flags the frontend takes.
+func TestFlagsMatchInstaller(t *testing.T) {
+	source, err := os.ReadFile("../../crates/srtrelay-sync-frontend-msi-ca/src/vmix.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, flag := range map[string]string{"START_ARGUMENT": startFlag, "QUIT_ARGUMENT": quitFlag} {
+		want := regexp.MustCompile(`const ` + name + `: &str = "--` + regexp.QuoteMeta(flag) + `";`)
+		if !want.Match(source) {
+			t.Errorf("crates/srtrelay-sync-frontend-msi-ca/src/vmix.rs doesn't define %s as --%s", name, flag)
+		}
+	}
+}
+
+// TestOneCopyRuns holds a copy started while another holds runningMutex to exiting.
+func TestOneCopyRuns(t *testing.T) {
+	first, err := claimRunning()
+	if errors.Is(err, errElsewhere) {
+		t.Skip("a copy of the frontend runs on this computer")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(first)
+	if _, err := claimRunning(); !errors.Is(err, errElsewhere) {
+		t.Errorf("claimed %s while it was held: %v", runningMutex, err)
 	}
 }

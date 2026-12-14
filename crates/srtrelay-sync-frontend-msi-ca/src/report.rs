@@ -8,8 +8,10 @@
 //! next, such as a process's ID.
 //!
 //! Nothing here names anything but Windows Time's own keys, its service and
-//! w32tm, and the frontend's own event and file: what goes to the diagnostics
-//! identifies no one.
+//! w32tm, the frontend's own event, file, key and tasks, vMix's uninstall
+//! entry, and the audit policy's subcategories: what goes to the diagnostics
+//! identifies no one. vMix's folder, which may name a user's, goes only to the
+//! log.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -26,6 +28,7 @@ use windows_sys::Win32::System::SystemInformation::{
 use crate::frontend::{IMAGE_NAME, QUIT_EVENT, QUIT_WAIT_MS};
 use crate::profile::WAIT_MS;
 use crate::properties::NO_REFUSAL;
+use crate::vmix::{RECORD_KEY, TASK_FOLDER};
 
 /// The operation of an action's transaction, and of the whole install's.
 pub(crate) const CUSTOM_ACTION: &str = "msi.custom_action";
@@ -167,6 +170,29 @@ pub(crate) enum Failure<'a> {
     OpeningFrontend(u32),
     /// A copy of the frontend was still running after [`QUIT_WAIT_MS`].
     FrontendStillRunning,
+    /// vMix's uninstall entry couldn't be read, though it exists.
+    ReadingVMix(u32),
+    /// Nor a choice that ApplyVMix recorded, by its value's name.
+    ReadingRecord { name: &'a str, error: u32 },
+    /// ApplyVMix's CustomActionData isn't what SetApplyVMix sets.
+    NoChoices,
+    /// Task Scheduler couldn't be connected to: each `u32` of Task
+    /// Scheduler's is the HRESULT it gave.
+    ConnectingToScheduler(u32),
+    /// The privilege the audit policy takes couldn't be enabled.
+    SecurityPrivilege(u32),
+    /// The auditing of a subcategory, by its name, couldn't be read.
+    QueryingAudit { subcategory: &'a str, error: u32 },
+    /// Nor set to `flags`.
+    SettingAudit { subcategory: &'a str, flags: u32, error: u32 },
+    /// A task, by its name, couldn't be registered.
+    RegisteringTask { task: &'a str, error: u32 },
+    /// Nor deleted.
+    DeletingTask { task: &'a str, error: u32 },
+    /// The tasks' folder couldn't be deleted.
+    DeletingTaskFolder(u32),
+    /// Nor the record of the choices.
+    DeletingRecord(u32),
 }
 
 impl fmt::Display for Failure<'_> {
@@ -213,6 +239,31 @@ impl fmt::Display for Failure<'_> {
             Self::FrontendStillRunning => {
                 write!(f, "QuitFrontend: {IMAGE_NAME} was still running after {} s", QUIT_WAIT_MS / 1000)
             }
+            Self::ReadingVMix(error) => {
+                write!(f, "reading vMix's uninstall entry: error {}", error.cast_signed())
+            }
+            Self::ReadingRecord { name, error } => {
+                write!(f, "reading {RECORD_KEY}\\{name}: error {}", error.cast_signed())
+            }
+            Self::NoChoices => {
+                write!(f, "ApplyVMix: CustomActionData isn't what SetApplyVMix sets, so nothing is changed")
+            }
+            Self::ConnectingToScheduler(error) => write!(f, "connecting to Task Scheduler: 0x{error:08X}"),
+            Self::SecurityPrivilege(error) => write!(f, "enabling SeSecurityPrivilege: error {error}"),
+            Self::QueryingAudit { subcategory, error } => {
+                write!(f, "reading the auditing of {subcategory}: error {error}")
+            }
+            Self::SettingAudit { subcategory, flags, error } => {
+                write!(f, "setting the auditing of {subcategory} to {flags}: error {error}")
+            }
+            Self::RegisteringTask { task, error } => {
+                write!(f, "registering the task {TASK_FOLDER}\\{task}: 0x{error:08X}")
+            }
+            Self::DeletingTask { task, error } => {
+                write!(f, "deleting the task {TASK_FOLDER}\\{task}: 0x{error:08X}")
+            }
+            Self::DeletingTaskFolder(error) => write!(f, "deleting the folder {TASK_FOLDER}: 0x{error:08X}"),
+            Self::DeletingRecord(error) => write!(f, "deleting {RECORD_KEY}: error {}", error.cast_signed()),
         }
     }
 }
@@ -529,6 +580,38 @@ mod tests {
                 "QuitFrontend: opening srtrelay-sync-frontend.exe to wait for it: error 5",
             ),
             (Failure::FrontendStillRunning, "QuitFrontend: srtrelay-sync-frontend.exe was still running after 15 s"),
+            (Failure::ReadingVMix(DENIED), "reading vMix's uninstall entry: error 5"),
+            (
+                Failure::ReadingRecord { name: "OpenWithVMix", error: DENIED },
+                r"reading SOFTWARE\srtrelay-sync-frontend\OpenWithVMix: error 5",
+            ),
+            (Failure::NoChoices, "ApplyVMix: CustomActionData isn't what SetApplyVMix sets, so nothing is changed"),
+            // REGDB_E_CLASSNOTREG.
+            (Failure::ConnectingToScheduler(0x8004_0154), "connecting to Task Scheduler: 0x80040154"),
+            // ERROR_NOT_ALL_ASSIGNED, where the account doesn't hold it.
+            (Failure::SecurityPrivilege(1300), "enabling SeSecurityPrivilege: error 1300"),
+            // ERROR_PRIVILEGE_NOT_HELD.
+            (
+                Failure::QueryingAudit { subcategory: "Process Creation", error: 1314 },
+                "reading the auditing of Process Creation: error 1314",
+            ),
+            (
+                Failure::SettingAudit { subcategory: "Process Termination", flags: 1, error: 1314 },
+                "setting the auditing of Process Termination to 1: error 1314",
+            ),
+            // SCHED_E_MALFORMEDXML, Task Scheduler's own.
+            (
+                Failure::RegisteringTask { task: "Open with vMix", error: 0x8004_131a },
+                r"registering the task \srtrelay-sync-frontend\Open with vMix: 0x8004131A",
+            ),
+            // E_ACCESSDENIED.
+            (
+                Failure::DeletingTask { task: "Close with vMix", error: 0x8007_0005 },
+                r"deleting the task \srtrelay-sync-frontend\Close with vMix: 0x80070005",
+            ),
+            // ERROR_DIR_NOT_EMPTY, where another task was put there.
+            (Failure::DeletingTaskFolder(0x8007_0091), r"deleting the folder \srtrelay-sync-frontend: 0x80070091"),
+            (Failure::DeletingRecord(DENIED), r"deleting SOFTWARE\srtrelay-sync-frontend: error 5"),
         ] {
             assert_eq!(failure.to_string(), want);
         }

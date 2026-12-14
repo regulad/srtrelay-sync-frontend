@@ -1,6 +1,7 @@
 beamdump
 bugcheck
 cgo
+checkboxes
 ChronoTV
 CLOSEAPP
 Cloudflare
@@ -23,7 +24,10 @@ ldflags
 libavfilter
 libomt
 LocalService
+LUID
 MSBuild
+msiexec
+mutex
 NDI
 netem
 netshoot
@@ -50,12 +54,16 @@ subkey
 Submatch
 Toolhelp
 untag
+untick
+unticked
+unticks
 untimed
 vMix
 wcstoul
 win-vcam
 win-vcam-rs
 win-vcam-source
+winget
 winres
 WNDPROC
 wtoi

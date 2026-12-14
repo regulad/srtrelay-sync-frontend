@@ -34,10 +34,19 @@ clock synchronized, since srtrelay-sync-frontend holds each frame until this
 computer's clock, slid back by the clock slide, reaches the time the frame
 was rendered, by the publisher's clock.
 
+Unless you clear `Open srtrelay-sync-frontend when vMix starts` and
+`Close it when vMix closes`, Windows opens srtrelay-sync-frontend, which
+starts your sources, whenever vMix starts, and closes it when vMix closes.
+Each is a scheduled task, which runs as Windows logs vMix starting or
+exiting, so the installer turns on Windows' auditing of programs starting
+and exiting. If you install vMix afterward, repair srtrelay-sync-frontend
+from Settings' installed apps to set them up.
+
 A version is its release date: 2026.12.13, and 2026.12.13_1 for a later
 release on the same day. Installing a newer version replaces the one
-installed, and a running copy quits first. Removing it leaves your settings
-and sources files.
+installed, and a running copy quits first. Removing it removes the tasks,
+and leaves your settings and sources files, and the auditing unless you
+tick `Disable auditing (not recommended)`.
 
 ## Using it
 

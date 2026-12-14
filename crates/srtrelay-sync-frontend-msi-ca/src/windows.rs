@@ -2,31 +2,44 @@
 
 //! What the actions ask of Windows, and change in it: the processor, the
 //! temporary folder, Windows Time's settings in the registry, its service,
-//! and w32tm (ChronoTV's AGENTS.md, "Keeping the clock accurate"), and the
-//! frontend's quit event and processes. What is written where, and what's
-//! said of it, is for `actions.rs`, `frontend.rs`, `profile.rs` and
-//! `report.rs`: this only does it, and says how Windows answered.
+//! and w32tm (ChronoTV's AGENTS.md, "Keeping the clock accurate"), the
+//! frontend's quit event and processes, the registry's other values that the
+//! vMix actions read and write, and the audit policy. What is written where,
+//! and what's said of it, is for `actions.rs`, `frontend.rs`, `profile.rs`,
+//! `vmix.rs` and `report.rs`: this only does it, and says how Windows
+//! answered. Task Scheduler is `scheduler.rs`'s.
 //!
-//! Everything from [`set_number`] to [`w32tm`] changes the computer it runs
-//! on, and takes the rights of the deferred actions, which run as SYSTEM.
+//! [`set_number`], [`set_text`], [`delete_key`], [`set_auditing`], and
+//! everything from [`Manager`] to [`w32tm`], change the computer they run on,
+//! and take the rights of the deferred actions, which run as SYSTEM.
 //! [`Event::set`] asks the frontend to quit. None of it is ever to run in a
 //! test.
 
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE,
-    ERROR_SUCCESS, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, MAX_PATH, SetHandleInformation,
-    WAIT_OBJECT_0, WIN32_ERROR,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, ERROR_NOT_ALL_ASSIGNED, ERROR_SERVICE_ALREADY_RUNNING,
+    ERROR_SERVICE_NOT_ACTIVE, ERROR_SUCCESS, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LUID,
+    MAX_PATH, SetHandleInformation, WAIT_OBJECT_0, WIN32_ERROR,
 };
 use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+use windows_sys::Win32::Security::Authentication::Identity::{
+    AUDIT_POLICY_INFORMATION, Audit_DetailedTracking_ProcessCreation, Audit_DetailedTracking_ProcessTermination,
+    AuditFree, AuditQuerySystemPolicy, AuditSetSystemPolicy,
+};
+use windows_sys::Win32::Security::{
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SECURITY_NAME,
+    SECURITY_ATTRIBUTES, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+};
 use windows_sys::Win32::Storage::FileSystem::{GetTempPath2W, ReadFile};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
-use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, REG_VALUE_TYPE, RegSetKeyValueW};
+use windows_sys::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, REG_DWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY, RegDeleteKeyExW, RegGetValueW, RegSetKeyValueW,
+};
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Services::{
     ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW,
@@ -39,11 +52,12 @@ use windows_sys::Win32::System::SystemInformation::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateProcessW, EVENT_MODIFY_STATE, GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess,
-    IsProcessorFeaturePresent, IsWow64Process2, OpenEventW, OpenProcess, PF_AVX2_INSTRUCTIONS_AVAILABLE,
-    PROCESS_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOW, SetEvent, TerminateProcess, WaitForSingleObject,
+    IsProcessorFeaturePresent, IsWow64Process2, OpenEventW, OpenProcess, OpenProcessToken,
+    PF_AVX2_INSTRUCTIONS_AVAILABLE, PROCESS_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOW, SetEvent, TerminateProcess,
+    WaitForSingleObject,
 };
-use windows_sys::core::{BOOL, w};
+use windows_sys::core::{BOOL, GUID, w};
 
 use crate::report::NotRun;
 use crate::{profile, wide};
@@ -132,6 +146,147 @@ pub(crate) fn set_text(key: &str, name: &str, value: &str) -> Result<(), WIN32_E
     let data: Vec<u8> = wide(value).into_iter().flat_map(u16::to_ne_bytes).collect();
 
     set_value(key, name, REG_SZ, &data)
+}
+
+/// Reads `name` under `HKEY_LOCAL_MACHINE\key` into `data`, of `size` bytes,
+/// as `flags` say: its type and the registry's view. `size` comes back as the
+/// bytes it holds, or needs where `data` is null.
+///
+/// # Safety
+///
+/// `data` is null, or writable for the bytes `size` says.
+unsafe fn get_value(key: &[u16], name: &[u16], flags: u32, data: *mut u8, size: &mut u32) -> WIN32_ERROR {
+    // SAFETY: the key's and the value's names are terminated, the type isn't
+    // asked for, and data is the caller's to vouch for.
+    unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), flags, null_mut(), data.cast(), size) }
+}
+
+/// The string `name` under `HKEY_LOCAL_MACHINE\key` in the registry's 32-bit
+/// view, where 32-bit installers write: `None` where there's no such value or
+/// key, or why it couldn't be read.
+pub(crate) fn text_32(key: &str, name: &str) -> Result<Option<String>, WIN32_ERROR> {
+    let (key, name) = (wide(key), wide(name));
+    let flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY;
+    let mut size = 0;
+
+    // SAFETY: no data, so only its size is asked for.
+    match unsafe { get_value(&key, &name, flags, null_mut(), &mut size) } {
+        ERROR_SUCCESS => {}
+        ERROR_FILE_NOT_FOUND => return Ok(None),
+        error => return Err(error),
+    }
+    let mut text = vec![0u16; (size as usize).div_ceil(2)];
+    let mut size = u32::try_from(text.len() * 2).unwrap_or(u32::MAX);
+    // SAFETY: text is writable for the bytes size says.
+    match unsafe { get_value(&key, &name, flags, text.as_mut_ptr().cast(), &mut size) } {
+        ERROR_SUCCESS => {}
+        ERROR_FILE_NOT_FOUND => return Ok(None),
+        error => return Err(error),
+    }
+    // Up to its terminator, which RegGetValueW makes sure of.
+    let units = text.get(..size as usize / 2).unwrap_or(&text);
+    Ok(Some(String::from_utf16_lossy(units.split(|&unit| unit == 0).next().unwrap_or_default())))
+}
+
+/// The number `name` under `HKEY_LOCAL_MACHINE\key` in the registry's 64-bit
+/// view, which [`set_number`] writes from this 64-bit DLL: `None` where
+/// there's no such value or key, or why it couldn't be read.
+pub(crate) fn number(key: &str, name: &str) -> Result<Option<u32>, WIN32_ERROR> {
+    let (key, name) = (wide(key), wide(name));
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+
+    // SAFETY: value is writable for the bytes size says.
+    match unsafe {
+        get_value(&key, &name, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, (&raw mut value).cast(), &mut size)
+    } {
+        ERROR_SUCCESS => Ok(Some(value)),
+        ERROR_FILE_NOT_FOUND => Ok(None),
+        error => Err(error),
+    }
+}
+
+/// Deletes the key `HKEY_LOCAL_MACHINE\key`, which has no subkeys, and its
+/// values, in the registry's 64-bit view: `false` where it didn't exist, or
+/// why it couldn't be deleted.
+pub(crate) fn delete_key(key: &str) -> Result<bool, WIN32_ERROR> {
+    let key = wide(key);
+
+    // SAFETY: the key's name is terminated.
+    match unsafe { RegDeleteKeyExW(HKEY_LOCAL_MACHINE, key.as_ptr(), KEY_WOW64_64KEY, 0) } {
+        ERROR_SUCCESS => Ok(true),
+        ERROR_FILE_NOT_FOUND => Ok(false),
+        error => Err(error),
+    }
+}
+
+/// Enables `SeSecurityPrivilege` in this process's token, which reading and
+/// setting the audit policy take (Microsoft Learn, "AuditQuerySystemPolicy"
+/// and "AuditSetSystemPolicy"). SYSTEM, which the deferred actions run as,
+/// holds it, but not enabled.
+pub(crate) fn enable_security_privilege() -> Result<(), WIN32_ERROR> {
+    let mut token = null_mut();
+    // SAFETY: this process's pseudo-handle, which isn't to be closed, and a
+    // local for the token's handle.
+    done(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) })?;
+    let token = Handle(token);
+    let mut luid = LUID::default();
+    // SAFETY: this computer's privileges, by a terminated name, and a local
+    // for its LUID.
+    done(unsafe { LookupPrivilegeValueW(null(), SE_SECURITY_NAME, &mut luid) })?;
+    let enabled = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }],
+    };
+    // SAFETY: the token is open with the right to adjust it, and the new
+    // state says how many privileges it holds; the old one isn't asked for.
+    done(unsafe { AdjustTokenPrivileges(token.0, 0, &enabled, 0, null_mut(), null_mut()) })?;
+    // It succeeds without enabling a privilege the token doesn't hold, and
+    // says so only here.
+    match last_error() {
+        ERROR_NOT_ALL_ASSIGNED => Err(ERROR_NOT_ALL_ASSIGNED),
+        _ => Ok(()),
+    }
+}
+
+/// Process Creation and Process Termination, the audit policy's subcategories
+/// of events 4688 and 4689 (Microsoft Learn, "Advanced Audit Policy
+/// Configuration").
+pub(crate) const PROCESS_CREATION: GUID = Audit_DetailedTracking_ProcessCreation;
+pub(crate) const PROCESS_TERMINATION: GUID = Audit_DetailedTracking_ProcessTermination;
+
+/// What the audit policy audits of `subcategory`, as
+/// `AUDIT_POLICY_INFORMATION`'s flags: 0 for nothing,
+/// `POLICY_AUDIT_EVENT_SUCCESS` and `POLICY_AUDIT_EVENT_FAILURE`. Takes
+/// [`enable_security_privilege`] first.
+pub(crate) fn auditing(subcategory: &GUID) -> Result<u32, WIN32_ERROR> {
+    let mut policy: *mut AUDIT_POLICY_INFORMATION = null_mut();
+
+    // SAFETY: one subcategory, and a local for the buffer Windows allocates.
+    if !unsafe { AuditQuerySystemPolicy(subcategory, 1, &mut policy) } {
+        return Err(last_error());
+    }
+    // SAFETY: it succeeded, so the buffer holds one subcategory's policy.
+    let flags = unsafe { (*policy).AuditingInformation };
+    // SAFETY: the buffer is Windows', and nothing reads it after this.
+    unsafe { AuditFree(policy.cast()) };
+    Ok(flags)
+}
+
+/// Sets what the audit policy audits of `subcategory` to `flags`:
+/// `POLICY_AUDIT_EVENT_SUCCESS` and `POLICY_AUDIT_EVENT_FAILURE`, or
+/// `POLICY_AUDIT_EVENT_NONE` alone for nothing. Takes
+/// [`enable_security_privilege`] first. It changes the computer it runs on.
+pub(crate) fn set_auditing(subcategory: &GUID, flags: u32) -> Result<(), WIN32_ERROR> {
+    // Its category is ignored (Microsoft Learn, "AuditSetSystemPolicy").
+    let policy = AUDIT_POLICY_INFORMATION {
+        AuditSubCategoryGuid: *subcategory,
+        AuditingInformation: flags,
+        AuditCategoryGuid: GUID::from_u128(0),
+    };
+
+    // SAFETY: one subcategory's policy, readable.
+    if unsafe { AuditSetSystemPolicy(&policy, 1) } { Ok(()) } else { Err(last_error()) }
 }
 
 /// A handle of the service control manager's, closed as it's dropped.

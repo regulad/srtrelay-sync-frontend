@@ -94,6 +94,33 @@ impl Install {
             .then(|| String::from_utf16_lossy(value.split(|&unit| unit == 0).next().unwrap_or_default()))
     }
 
+    /// The value of `property`, however long: empty if it isn't set, and
+    /// `None` if it couldn't be read. A deferred action reads its
+    /// `CustomActionData` this way, the one property it sees.
+    pub(crate) fn text(&self, property: &str) -> Option<String> {
+        let property = wide(property);
+        let mut value = vec![0u16; 1];
+
+        // Twice at most, unless it grows between them: once for its length,
+        // which Windows Installer gives without the terminator, then for it.
+        for _ in 0..3 {
+            let mut size = u32::try_from(value.len()).ok()?;
+            // SAFETY: the property's name is terminated, and value is
+            // writable for the code units that size says it holds.
+            let status = unsafe { MsiGetPropertyW(self.0, property.as_ptr(), value.as_mut_ptr(), &mut size) };
+
+            match status {
+                ERROR_SUCCESS => {
+                    value.truncate(size as usize);
+                    return Some(String::from_utf16_lossy(&value));
+                }
+                ERROR_MORE_DATA => value = vec![0; size as usize + 1],
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// Sets `property` to `1`, or takes it away: Windows Installer has no
     /// property that's set and empty.
     pub(crate) fn set(&self, property: &str, set: bool) {
@@ -102,5 +129,13 @@ impl Install {
 
         // SAFETY: the property's name and its value are terminated.
         unsafe { MsiSetPropertyW(self.0, property.as_ptr(), value) };
+    }
+
+    /// Sets `property` to `value`, or takes it away where that's empty.
+    pub(crate) fn set_text(&self, property: &str, value: &str) {
+        let (property, value) = (wide(property), wide(value));
+
+        // SAFETY: the property's name and its value are terminated.
+        unsafe { MsiSetPropertyW(self.0, property.as_ptr(), value.as_ptr()) };
     }
 }
