@@ -94,11 +94,11 @@ project.
     (`C:\Program Files (x86)\vMix\` on Parker's machine). The task runs
     `srtrelay-sync-frontend.exe --start`, which starts the frontend unless a
     copy runs, for whichever member of `BUILTIN\Users` starts vMix, in their
-    session. It has no time limit (Task Scheduler stops a task after 72 hours
-    by default), and queues a start that comes while it runs, which it does
-    as long as the frontend it started: vMix restarts itself to apply some
-    settings, and its start can come before the frontend has quit for its
-    exit.
+    session, as Parker decided. It has no time limit (Task Scheduler stops a
+    task after 72 hours by default). It queues a start that comes while it
+    runs, as Parker decided, since it runs as long as the frontend it
+    started: vMix restarts itself to apply some settings, and its start can
+    come before the frontend has quit for its exit.
   - The frontend closes when vMix closes, where the installer's choice for
     that is ticked, as Parker asked: the installer turns on
     `Audit Process Termination` (event 4689, off by default too), and
@@ -112,10 +112,11 @@ project.
     Security log faster; the log's size it leaves alone, as Parker decided.
     Repair has both choices too. Where vMix isn't installed, both are grayed
     out and nothing is registered, and a repair after vMix is installed sets
-    them up, as Parker decided. Uninstalling removes both tasks, and leaves the auditing
-    on unless "Disable auditing (not recommended)" is ticked under Remove,
-    which turns both off, as Windows ships them, as Parker decided, as
-    "Reset time settings (not recommended)" puts Windows Time back.
+    them up, as Parker decided. Uninstalling removes both tasks, and leaves
+    the auditing on unless "Disable auditing (not recommended)" is ticked
+    under Remove, which turns both off, as Windows ships them, as Parker
+    decided, as "Reset time settings (not recommended)" puts Windows Time
+    back.
   - Koala's virtual camera (`koala-vcam` and `koala-vcam-source`) moved to a
     common repository rather than being copied, once this project used one
     (2026-12-10): `regulad/win-vcam-rs` (the name is Parker's), whose
@@ -521,11 +522,12 @@ The installer's own diagnostics are under The installer, below.
   Task Scheduler's COM interfaces, which the `windows` crate binds and
   `windows-sys` doesn't:
   - `CheckVMix` finds vMix before the pages, and unticks each choice that
-    `ApplyVMix` last recorded unticked, in `HKLM\SOFTWARE\srtrelay-sync-frontend`:
-    the pages run as the installing user, and a member of `Users` reads only
-    the tasks it registered itself (Microsoft Learn, "Security Contexts for
-    Tasks"). A recorded tick ticks nothing, so that `OPENWITHVMIX=""` on
-    msiexec's command line wins. It runs in the execute sequence too, where
+    `ApplyVMix` last recorded unticked, in
+    `HKLM\SOFTWARE\srtrelay-sync-frontend`, as Parker decided: the pages run
+    as the installing user, and a member of `Users` reads only the tasks it
+    registered itself (Microsoft Learn, "Security Contexts for Tasks"). A
+    recorded tick ticks nothing, so that `OPENWITHVMIX=""` on msiexec's
+    command line wins. It runs in the execute sequence too, where
     the pages' sequence doesn't (`UILevel < 4`, as winget's silent upgrades
     run), so that those keep the operator's choices.
   - msiexec's `/f` ignores properties on its command line (Microsoft Learn,
