@@ -266,16 +266,17 @@ fn maintenance(ui: &mut Ui) {
     let [(x, y), (rx, ry)] = ui.maintenance_page_with_room(
         "Puts srtrelay-sync-frontend's files back as installed, with the clock's settings and vMix's tasks as \
          chosen below.",
-        "Removes srtrelay-sync-frontend and its vMix tasks. Windows Time and auditing keep their settings unless \
-         they're reset or disabled.",
-        56,
+        "Removes srtrelay-sync-frontend and its vMix tasks. Windows Time and auditing are left alone unless ticked \
+         below.",
+        66,
     );
 
     ui.check_box(d, "Keep", (x, y, 240, 14), FIX_CLOCK, KEEP, None);
     ui.tab_after(d, "Repair", "Keep");
     ui.disabled_if(d, "Keep", &grayed());
-    // One line under it: Group Policy's, the clock's, or the warning.
-    let note = (x, y + 14, 240, 26);
+    // One note under it: Group Policy's, the clock's, or the warning, in up
+    // to three lines, which the clock's needs at this width.
+    let note = (x, y + 14, 240, 40);
     let policy = "Your organization manages this computer's time settings, so setup can't change them.";
     ui.shown_if(d, "Policy", note, policy, CLOCK_POLICY);
     let sufficient = ui.italic(SUFFICIENT);
@@ -283,9 +284,9 @@ fn maintenance(ui: &mut Ui) {
     let too_loose = ui.bold(TOO_LOOSE);
     ui.shown_if(d, "Warning", note, &too_loose, &format!("{} AND NOT {CLOCK_POLICY}", warning()));
 
-    // Under the clock's line: vMix's two side by side, where vMix is
+    // Under the clock's note: vMix's two side by side, where vMix is
     // installed, or a line saying it isn't.
-    let vmix_y = y + 42;
+    let vmix_y = y + 56;
     ui.check_box(d, "Open", (x, vmix_y, 118, 14), OPEN_WITH_VMIX, "Open with &vMix", None);
     ui.check_box(d, "Close", (x + 122, vmix_y, 118, 14), CLOSE_WITH_VMIX, "&Close with vMix", None);
     ui.tab_after(d, "Keep", "Open");
