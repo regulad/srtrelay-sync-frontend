@@ -52,9 +52,9 @@
 //! them.
 //!
 //! Diagnostics (PRIVACY.md): every action reports to the installer's Sentry
-//! project (`srtrelay-sync-frontend-diagnostics`), as ChronoTV's and
-//! Warlock's custom actions do, unless `DO_NOT_TRACK` is set in its own
-//! environment:
+//! project, `srtrelay-sync-frontend-installer`, through
+//! `srtrelay-sync-frontend-diagnostics`, as ChronoTV's and Warlock's custom
+//! actions do, unless `DO_NOT_TRACK` is set in its own environment:
 //!
 //! - each action as a transaction, with what it found and did, and its
 //!   failures as errors; the crashes of its own code, and its panics;
@@ -73,8 +73,8 @@
 //!
 //! The build decides three things, by the environment `rustc` runs in:
 //! `SRTRELAY_SYNC_FRONTEND_RELEASE` and `SRTRELAY_SYNC_FRONTEND_ENVIRONMENT`,
-//! which every event names, and `SRTRELAY_SYNC_FRONTEND_INSTALLER_DSN`, the
-//! DSN, which only a release's build gives. It also links the C runtime in
+//! which every event names, and `SRTRELAY_SYNC_FRONTEND_DSNS`, `1` where the
+//! DSN is built in, for a release or a trial. It also links the C runtime in
 //! (`-C target-feature=+crt-static`) and names no processor (`target-cpu`),
 //! as its `Cargo.toml` says how: the frontend is a Go program, which needs no
 //! Visual C++ runtime, so a PC it's installed on may have none, and Windows
@@ -107,15 +107,17 @@ use windows_sys::Win32::System::ApplicationInstallationAndServicing::MSIHANDLE;
 use crate::install::Install;
 use crate::report::Outcome;
 
-/// The DSN of the installer's Sentry project (platform native, from
-/// regulad/homelab's `tofu/sentry`), which a release's build gives as
-/// `SRTRELAY_SYNC_FRONTEND_INSTALLER_DSN`, from a GitHub Actions variable that
-/// homelab's `tofu/github` declares. Absent or empty, as in any other build,
-/// it sends nothing. A DSN only lets a client send events, so it isn't a
-/// secret.
-const DSN: &str = match option_env!("SRTRELAY_SYNC_FRONTEND_INSTALLER_DSN") {
-    Some(dsn) => dsn,
-    None => "",
+/// The installer's Sentry project, `regulad/srtrelay-sync-frontend-installer`
+/// (platform native, from regulad/homelab's `tofu/sentry`), built in only for
+/// a tag's build on GitHub or a trial's (`SRTRELAY_SYNC_FRONTEND_DSNS`, which
+/// the installer's builder gives), and empty otherwise, which sends nothing. A
+/// DSN only lets a client send events, so it isn't a secret.
+const DSN: &str = match option_env!("SRTRELAY_SYNC_FRONTEND_DSNS") {
+    // By its bytes: a constant can't compare strings yet.
+    Some(built_in) if matches!(built_in.as_bytes(), b"1") => {
+        "https://004ff28e30306140bfe29a5ceeb8a6a0@o4506961510596608.ingest.us.sentry.io/4512596931969024"
+    }
+    _ => "",
 };
 
 /// The release every event names: `srtrelay-sync-frontend@<version>`, as the
@@ -252,9 +254,9 @@ mod tests {
 
     #[test]
     fn the_build_decides_what_is_sent_and_as_what() {
-        // The DSN only where the build gives one, as a release's does; any
-        // other build sends nothing, and names itself a development one.
-        assert_eq!(DSN, option_env!("SRTRELAY_SYNC_FRONTEND_INSTALLER_DSN").unwrap_or(""));
+        // The DSN only where the build has it built in, as a release's does;
+        // any other build sends nothing, and names itself a development one.
+        assert_eq!(DSN.is_empty(), option_env!("SRTRELAY_SYNC_FRONTEND_DSNS") != Some("1"));
         assert!(DSN.is_empty() || DSN.starts_with("https://"));
         assert_eq!(RELEASE, option_env!("SRTRELAY_SYNC_FRONTEND_RELEASE").unwrap_or("srtrelay-sync-frontend@dev"));
         assert_eq!(ENVIRONMENT, option_env!("SRTRELAY_SYNC_FRONTEND_ENVIRONMENT").unwrap_or("development"));

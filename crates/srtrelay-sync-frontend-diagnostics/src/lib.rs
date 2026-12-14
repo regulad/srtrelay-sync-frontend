@@ -3,7 +3,7 @@
 //! Diagnostics: crash reports, errors and usage statistics, sent to Sentry
 //! through its SDK for C, sentry-native, with nothing that identifies anyone
 //! (PRIVACY.md). The installer's custom actions report through this, to their
-//! own Sentry project (`srtrelay-sync-frontend-msi-ca`). The frontend is a Go
+//! own Sentry project (`srtrelay-sync-frontend-installer`). The frontend is a Go
 //! program, which reports through Sentry's SDK for Go instead, not this.
 //!
 //! It's ChronoTV's (`crates/chronotv-diagnostics` there), copied with the
@@ -18,9 +18,10 @@
 //! as Warlock's daemon uses it (`crates/warlock/src/diagnostics.rs` there),
 //! whose choices these follow:
 //!
-//! - Only in releases: the DSN is the build's to give (the custom actions'
-//!   `SRTRELAY_SYNC_FRONTEND_INSTALLER_DSN`), which only a release's does. Any
-//!   other build passes an empty one and sends nothing.
+//! - Only in releases: the DSN is the caller's to give, which the custom
+//!   actions build in only for a release or a trial
+//!   (`SRTRELAY_SYNC_FRONTEND_DSNS`). Any other build passes an empty one and
+//!   sends nothing.
 //! - Off when the process's environment has `DO_NOT_TRACK` set to anything
 //!   but empty, `0` or `false`: Windows Installer's, for the custom actions.
 //! - The same user, `anonymous`, on every computer, set before any session:

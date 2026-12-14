@@ -13,18 +13,21 @@
 //! - the frontend, `srtrelay-sync-frontend.exe`, as CI does
 //!   (`.github/workflows/check.yml`): `go generate ./...`, then `go build`
 //!   with `GOAMD64=v3` and `-H windowsgui`, into `target/msi/frontend`. Its
-//!   diagnostics send only where the build's environment has
-//!   `SRTRELAY_SYNC_FRONTEND_DSN`, which the release's build gets from GitHub,
-//!   and name a tag's build `production` ([`frontend_ldflags`]);
+//!   diagnostics send only where the DSN is built in ([`dsns`]), and name a
+//!   tag's build `production` ([`frontend_ldflags`]);
 //! - the custom actions' DLL (`crates/srtrelay-sync-frontend-msi-ca`), for
 //!   `x86_64-pc-windows-msvc` with the C runtime linked in and no `target-cpu`
 //!   (`CARGO_ENCODED_RUSTFLAGS`, which replaces `.cargo/config.toml`'s
 //!   x86-64-v3): Windows Installer loads it as the frontend is removed too,
 //!   and on processors without AVX2, where it refuses the install. Its
-//!   diagnostics name the release ([`release`]), and send only where the
-//!   build's environment has `SRTRELAY_SYNC_FRONTEND_INSTALLER_DSN`, which
-//!   the release's build gets from GitHub (PRIVACY.md: a build from source
-//!   sends nothing).
+//!   diagnostics name the release ([`release`]), and send only where the DSN
+//!   is built in, as for the frontend (PRIVACY.md: a build from source sends
+//!   nothing).
+//!
+//! The DSNs are built in for a tag's build on GitHub (`GITHUB_REF_TYPE` is
+//! `tag`), a release's, and for a trial, with
+//! `SRTRELAY_SYNC_FRONTEND_DIAGNOSTICS=1` in the environment, as ChronoTV's
+//! and Warlock's are ([`dsns`]).
 //!
 //! Then it packages them as
 //! `target/msi/srtrelay-sync-frontend-<version>-x64.msi`, the version the
@@ -514,15 +517,21 @@ fn run(command: &mut Command) -> Result<()> {
 /// The frontend's diagnostics, whose variables the build sets.
 const DIAGNOSTICS_PACKAGE: &str = "github.com/regulad/srtrelay-sync-frontend/internal/diagnostics";
 
-/// The frontend's linker flags: a GUI program's, and, where the build's
-/// environment gives a DSN, as a release's does, the frontend's diagnostics'
-/// DSN, with the environment `production` for a tag's build (AGENTS.md,
-/// "Diagnostics"). A DSN only lets a client send events, so it isn't a
-/// secret.
-fn frontend_ldflags(dsn: Option<&str>, tagged: bool) -> String {
+/// Whether the build has the DSNs built in, as ChronoTV's does: a tag's build
+/// on GitHub, or a trial's, whose environment has
+/// `SRTRELAY_SYNC_FRONTEND_DIAGNOSTICS=1`, which reports as a development
+/// build.
+fn dsns() -> bool {
+    tagged() || std::env::var("SRTRELAY_SYNC_FRONTEND_DIAGNOSTICS").is_ok_and(|d| d == "1")
+}
+
+/// The frontend's linker flags: a GUI program's, and the frontend's
+/// diagnostics' `dsns`, where the DSN is built in, and `environment`,
+/// `production` for a tag's build (AGENTS.md, "Diagnostics").
+fn frontend_ldflags(dsns: bool, tagged: bool) -> String {
     let mut flags = String::from("-H windowsgui");
-    if let Some(dsn) = dsn.filter(|dsn| !dsn.is_empty()) {
-        flags += &format!(" -X {DIAGNOSTICS_PACKAGE}.dsn={dsn}");
+    if dsns {
+        flags += &format!(" -X {DIAGNOSTICS_PACKAGE}.dsns=1");
     }
     if tagged {
         flags += &format!(" -X {DIAGNOSTICS_PACKAGE}.environment=production");
@@ -531,13 +540,13 @@ fn frontend_ldflags(dsn: Option<&str>, tagged: bool) -> String {
 }
 
 /// Builds the frontend into `exe`, as CI does, with the diagnostics' DSN
-/// where `SRTRELAY_SYNC_FRONTEND_DSN` gives one.
+/// built in where [`dsns`] says.
 fn build_frontend(root: &Path, exe: &Path) -> Result<()> {
     run(Command::new("go").args(["generate", "./..."]).current_dir(root))?;
-    let dsn = std::env::var("SRTRELAY_SYNC_FRONTEND_DSN").ok();
+    println!("frontend: DSN built in: {}", dsns());
     run(Command::new("go")
         .args(["build", "-trimpath", "-ldflags"])
-        .arg(frontend_ldflags(dsn.as_deref(), tagged()))
+        .arg(frontend_ldflags(dsns(), tagged()))
         .arg("-o")
         .arg(exe)
         .arg("./cmd/srtrelay-sync-frontend")
@@ -551,7 +560,8 @@ fn build_frontend(root: &Path, exe: &Path) -> Result<()> {
 /// path.
 fn build_custom_actions(root: &Path, version: &str) -> Result<PathBuf> {
     let (release, environment) = release(root, version);
-    println!("custom actions: release {release}, environment {environment}");
+    let dsns = dsns();
+    println!("custom actions: release {release}, environment {environment}, DSN built in: {dsns}");
     run(Command::new("cargo")
         .args(["build", "--release", "--locked", "-p", "srtrelay-sync-frontend-msi-ca", "--target"])
         .arg(CUSTOM_ACTIONS_TARGET)
@@ -559,6 +569,7 @@ fn build_custom_actions(root: &Path, version: &str) -> Result<PathBuf> {
         .env_remove("RUSTFLAGS")
         .env("SRTRELAY_SYNC_FRONTEND_RELEASE", &release)
         .env("SRTRELAY_SYNC_FRONTEND_ENVIRONMENT", environment)
+        .env("SRTRELAY_SYNC_FRONTEND_DSNS", if dsns { "1" } else { "0" })
         .current_dir(root))?;
     Ok(target(root).join(CUSTOM_ACTIONS_TARGET).join("release").join(CUSTOM_ACTIONS_DLL))
 }
@@ -866,21 +877,19 @@ mod tests {
         assert_eq!(package_name("2026.12.13_1"), "srtrelay-sync-frontend-2026.12.13_1-x64.msi");
     }
 
-    /// A build without a DSN gives the frontend none, and a release's gives
-    /// it the DSN and `production`, to the variables the diagnostics define.
+    /// Any other build leaves the frontend's DSN out, a trial's builds it
+    /// in, and a release's builds it in and names it `production`, through
+    /// the variables the diagnostics define.
     #[test]
-    fn the_frontend_gets_the_dsn_from_the_build() {
-        assert_eq!(frontend_ldflags(None, false), "-H windowsgui");
-        assert_eq!(frontend_ldflags(Some(""), false), "-H windowsgui");
+    fn the_build_decides_whether_the_frontend_has_its_dsn() {
+        assert_eq!(frontend_ldflags(false, false), "-H windowsgui");
+        assert_eq!(frontend_ldflags(true, false), format!("-H windowsgui -X {DIAGNOSTICS_PACKAGE}.dsns=1"));
         assert_eq!(
-            frontend_ldflags(Some("https://key@o1.ingest.sentry.io/2"), true),
-            format!(
-                "-H windowsgui -X {DIAGNOSTICS_PACKAGE}.dsn=https://key@o1.ingest.sentry.io/2 \
-                 -X {DIAGNOSTICS_PACKAGE}.environment=production"
-            )
+            frontend_ldflags(true, true),
+            format!("-H windowsgui -X {DIAGNOSTICS_PACKAGE}.dsns=1 -X {DIAGNOSTICS_PACKAGE}.environment=production")
         );
         let diagnostics = std::fs::read_to_string(root().join("internal/diagnostics/diagnostics.go")).unwrap();
-        assert!(diagnostics.contains("\nvar dsn string\n"));
+        assert!(diagnostics.contains("\nvar dsns string\n"));
         assert!(diagnostics.contains("\nvar environment = \"development\"\n"));
     }
 }

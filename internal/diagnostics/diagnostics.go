@@ -2,7 +2,8 @@
 // sentry-go, as ChronoTV's plugin reports its own through sentry-native (AGENTS.md,
 // "Diagnostics"). PRIVACY.md says what's sent, and a change to what's sent changes it.
 //
-//   - Only a release's build sends anything: it gives the DSN, and any other build has none.
+//   - Only a release's build sends anything, or a trial's: it has the DSN built in (dsns), and
+//     any other build has none.
 //   - Off when the environment has DO_NOT_TRACK set to anything but empty, 0 or false, as the
 //     installer's custom actions are.
 //   - Nothing that tells anyone apart: the same user, anonymous, on every computer, as ChronoTV's,
@@ -31,15 +32,27 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// dsn is the frontend's Sentry project's DSN, which a release's build gives with
-// -X github.com/regulad/srtrelay-sync-frontend/internal/diagnostics.dsn=..., from
-// SRTRELAY_SYNC_FRONTEND_DSN (the installer's builder). Any other build has none, and sends
-// nothing. A DSN only lets a client send events, so it isn't a secret.
-var dsn string
+// project is the DSN of the frontend's Sentry project, regulad/srtrelay-sync-frontend (platform
+// Go, from regulad/homelab's tofu/sentry). A DSN only lets a client send events, so it isn't a
+// secret.
+const project = "https://153f1772c0e011f202a251f90e9c9562@o4506961510596608.ingest.us.sentry.io/4512596931969025"
 
-// environment is production for a release's build, which gives it with -X as it gives dsn, and
-// development for any other.
+// dsns is 1 where the build has the DSN built in, as ChronoTV's CHRONOTV_DSNS is: a tag's build
+// on GitHub, or a trial's, which the installer's builder gives it to with -X (frontend_ldflags).
+// Any other build has none, and sends nothing.
+var dsns string
+
+// environment is production for a tag's build on GitHub, which the installer's builder gives it
+// to with -X as it gives dsns, and development for any other.
 var environment = "development"
+
+// dsn is the DSN this build sends to: project where it's built in, and none otherwise.
+func dsn() string {
+	if dsns == "1" {
+		return project
+	}
+	return ""
+}
 
 // product names the release, as the installer's custom actions name theirs.
 const product = "srtrelay-sync-frontend"
@@ -70,7 +83,7 @@ type Options struct {
 func Start(o Options) bool {
 	last := setCrashOutput(o.Dir)
 	switch {
-	case dsn == "":
+	case dsn() == "":
 		slog.Info("this build of the frontend isn't a release, so it sends no diagnostics")
 		return last != nil
 	case DoNotTrack(os.Getenv("DO_NOT_TRACK")):
@@ -92,7 +105,7 @@ func Start(o Options) bool {
 // clientOptions are the SDK's options, naming release.
 func clientOptions(release string) sentry.ClientOptions {
 	return sentry.ClientOptions{
-		Dsn:         dsn,
+		Dsn:         dsn(),
 		Release:     release,
 		Environment: environment,
 		// The usage statistics are transactions, and every one of them is sent.

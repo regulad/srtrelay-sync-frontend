@@ -272,7 +272,7 @@ project.
   (Common Controls 6, per-monitor DPI awareness) and the version resource,
   from `winres/winres.json`, with `go-winres`, a tool of `go.mod`, into
   `rsrc_windows_amd64.syso`, which git ignores. Such a build sends nothing:
-  only the installer's builder gives one a DSN (below).
+  only the installer's builder builds the DSN in (Diagnostics, below).
 - **The icon is Font Awesome Free's `arrow-down-up-lock`,** as Parker chose
   it, under CC BY 4.0: `README.md` gives the attribution, and the window's
   footer links it. `icons/arrow-down-up-lock.svg` is Font Awesome's file
@@ -385,14 +385,20 @@ The installer's own diagnostics are under The installer, below.
 - **The frontend reports to Sentry as ChronoTV's plugin does,** as Parker
   decided: its crashes, its errors, its usage, this computer and its clock,
   which `PRIVACY.md` describes for the operator, through `sentry-go`, in
-  `internal/diagnostics`. Only a build with a DSN sends anything: the
-  installer's builder sets `diagnostics.dsn` with `-X` from
-  `SRTRELAY_SYNC_FRONTEND_DSN` in its environment, which a release's build
-  gets from a GitHub Actions variable that `regulad/homelab` declares, and
-  `diagnostics.environment` to `production` for a tag's build on GitHub
-  (`frontend_ldflags`). `DO_NOT_TRACK` turns it off. Events name the
-  release as the installer's do, from the version resource and the commit
-  Go's build records.
+  `internal/diagnostics`, to the Sentry project that `regulad/homelab`'s
+  `tofu/sentry` makes for it.
+  - Only a release sends anything, as ChronoTV's does. The DSN is in the
+    source (`project`), and the installer's builder builds it in for a tag's
+    build on GitHub, and for a trial, with
+    `SRTRELAY_SYNC_FRONTEND_DIAGNOSTICS=1` in its environment (`dsns`). The
+    builder sets `diagnostics.dsns` with `-X`, and `diagnostics.environment`
+    to `production` for a tag's build (`frontend_ldflags`).
+    `DO_NOT_TRACK` turns it off.
+  - Events name the release as the installer's do, from the version
+    resource and the commit Go's build records.
+  - The builder builds with `-trimpath`, so a frame names its file by the
+    module path, `github.com/regulad/srtrelay-sync-frontend/`, through
+    which Sentry's code mappings link it to the repository.
 - **Nothing it sends identifies the operator.** The user is `anonymous`,
   and `scrub` clears `server_name`, which sentry-go fills with the
   computer's name. Sentry's logs and metrics, which carry that name too,
@@ -491,10 +497,12 @@ The installer's own diagnostics are under The installer, below.
   in another user's session
   is left alone. `winres_test.go` holds the event's name, and the builder's
   tests the file's, to the custom action's.
-- **Diagnostics:** a build that sets `SRTRELAY_SYNC_FRONTEND_INSTALLER_DSN`
-  reports to Sentry, as a release's will, from a GitHub Actions variable
-  that `regulad/homelab` declares; one without it sends nothing, and
-  `DO_NOT_TRACK` turns it off (`PRIVACY.md`). Events name the release
+- **Diagnostics:** the custom actions report to a Sentry project of their
+  own, `srtrelay-sync-frontend-installer`, where their DSN is built in, as
+  the frontend's is (Diagnostics): for a tag's build on GitHub, and for a
+  trial (`SRTRELAY_SYNC_FRONTEND_DSNS`, which the builder gives `rustc`).
+  Any other build sends nothing, and `DO_NOT_TRACK` turns it off
+  (`PRIVACY.md`). Events name the release
   `srtrelay-sync-frontend@<version>`, with `+<commit>` and the environment
   `development` for any build but a tag's on GitHub, whose environment is
   `production`. The frontend's own diagnostics are above (Diagnostics).
