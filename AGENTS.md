@@ -568,8 +568,11 @@ The installer's own diagnostics are under The installer, below.
   copy of `PING.EXE` named `vMix64.exe`, with vMix's uninstall entry, whose
   start and exit have to open and close the frontend through the tasks.
   With `-From`, an older MSI, it upgrades that one, and checks that the
-  older refuses to install over the newer. Its help says how. The MSI it installs has to be named as the
-  builder names it, since it reads the version from the name.
+  older refuses to install over the newer. Its help says how. The MSI it
+  installs has to be named as the builder names it, since it reads the
+  version from the name. `screenshots.ps1` beside it takes the installer's
+  screenshots (Screenshots, below), and both share `host.ps1` on the host
+  and `guest.ps1` in the sandbox.
 - **`.github/workflows/build.yml` builds, signs and releases it,** as
   ChronoTV's does, as Parker decided:
   - Building and signing are separate jobs, and only the signing jobs reach
@@ -590,10 +593,12 @@ The installer's own diagnostics are under The installer, below.
 ## Screenshots
 
 - **`screenshots/` holds what `test/screenshots/screenshots.ps1` takes,**
-  committed at the repository's root, as ChronoTV's are: the README shows
-  `window-running.png` and `adopt-summary.png`, and pages elsewhere, such as
-  a post on regulad.net, use the rest. A change to what they show takes them
-  again. The script's help says what it does, step by step.
+  and the installer's pages (the last bullet), committed at the repository's
+  root, as ChronoTV's are: the README shows `window-running.png`,
+  `vmix-output-direct.png` beside `vmix-output-relayed.png`, and
+  `adopt-summary.png`, and pages elsewhere, such as a post on regulad.net,
+  use the rest. A change to what they show takes them again. The script's
+  help says what it does, step by step.
 - **It takes them from a real adoption,** and fails, copying nothing, where
   a step doesn't do what it should. Three of ChronoTV's test publishers run
   in WSL, through Podman, on ports 9001 to 9003, which must be free. vMix's
@@ -623,6 +628,16 @@ The installer's own diagnostics are under The installer, below.
   nothing shows too. A window there draws inactive, so the helper sends
   `WM_NCACTIVATE`, and hides keyboard cues with `WM_CHANGEUISTATE`, as
   ChronoTV's screenshots do.
+- **The installer's pages come from `test/sandbox/screenshots.ps1`,** in a
+  fresh Windows Sandbox, as ChronoTV's do: `installer-clock.png`,
+  `installer-vmix.png`, `installer-done.png` and
+  `installer-maintenance.png`. Its `shots.ps1` installs the MSI through its
+  pages beside `install.ps1`'s stand-in for vMix, and opens setup again once
+  the clock passes the check, so that Repair shows the clock's settings as
+  sufficient. Each page is copied from the sandbox's own screen, which the
+  sandbox draws even while nothing shows its window, brought to the front
+  and without keyboard cues (`Save-Window` in `guest.ps1`, ChronoTV's).
+  Everything in the sandbox runs elevated, so Install shows no UAC shield.
 
 ## What the streams carry
 

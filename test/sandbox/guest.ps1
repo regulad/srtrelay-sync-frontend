@@ -1,6 +1,6 @@
-# What install.ps1 runs on, as the sandbox's signed-in user, in Windows
-# PowerShell 5.1. The window helpers are ChronoTV's (test/sandbox/guest.ps1
-# in regulad/ChronoTV).
+# What install.ps1 and shots.ps1 run on, as the sandbox's signed-in user, in
+# Windows PowerShell 5.1. The window helpers are ChronoTV's
+# (test/sandbox/guest.ps1 in regulad/ChronoTV).
 
 $ErrorActionPreference = 'Stop'
 $out = 'C:\out'
@@ -12,22 +12,30 @@ $Shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\srtrelay-syn
 $Pipe = 'srtrelay-sync-frontend'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-# Windows Installer's pages, driven by window messages. Windows PowerShell
-# compiles it as C# 5.
+# Windows Installer's pages, driven by window messages and captured.
+# Windows PowerShell compiles it as C# 5.
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 
 public static class Win {
     public delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr lParam);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint attachTo, bool on);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
     static extern IntPtr SendMessageText(IntPtr hwnd, uint msg, IntPtr wParam, StringBuilder lParam);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
 
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
@@ -35,7 +43,11 @@ public static class Win {
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 
     public static List<IntPtr> TopLevel() {
         List<IntPtr> found = new List<IntPtr>();
@@ -55,6 +67,25 @@ public static class Win {
         return pid;
     }
 
+    // Brings a window to the foreground, which Windows lets only the
+    // foreground's own input do, so this thread joins it for the call.
+    // Returns whether the window is in the foreground.
+    public static bool Activate(IntPtr hwnd) {
+        IntPtr foreground = GetForegroundWindow();
+        if (foreground == hwnd) return true;
+        uint pid;
+        uint theirs = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, out pid);
+        uint mine = GetCurrentThreadId();
+        bool attached = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
+        try {
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        } finally {
+            if (attached) AttachThreadInput(mine, theirs, false);
+        }
+        return GetForegroundWindow() == hwnd;
+    }
+
     // WM_GETTEXT, which reads a control's text in another process, where
     // GetWindowText reads only a window's caption.
     public static string Text(IntPtr hwnd) {
@@ -63,8 +94,19 @@ public static class Win {
         SendMessageText(hwnd, 0x000D, new IntPtr(length + 1), text);
         return text.ToString();
     }
+
+    // The window as it's drawn, without the borders it resizes by
+    // (DWMWA_EXTENDED_FRAME_BOUNDS), in physical pixels.
+    public static RECT Frame(IntPtr hwnd) {
+        RECT r;
+        int hr = DwmGetWindowAttribute(hwnd, 9, out r, Marshal.SizeOf(typeof(RECT)));
+        if (hr != 0) throw new Win32Exception(hr);
+        return r;
+    }
 }
 '@
+# Physical pixels everywhere, as the frame's bounds are.
+[Win]::SetProcessDPIAware() | Out-Null
 
 # The whole screen, for whoever reads a failed run afterward. A session with
 # no screen to copy fails here, which is only reported.
@@ -79,6 +121,33 @@ function Save-Screen([string] $Name) {
     } catch {
         "no screenshot ${Name}: $_"
     }
+}
+
+# A window as it's drawn, as $Name.png in C:\out: brought to the front, with
+# the pointer off it and without keyboard cues (focus rectangles and
+# underlined access keys), as someone using a mouse sees it. The sandbox draws
+# its screen whether or not anything shows its window.
+function Save-Window([IntPtr] $Window, [string] $Name) {
+    if (-not [Win]::Activate($Window)) { "$Name isn't in the foreground, so it may be drawn inactive" }
+    [Win]::SetCursorPos(0, 0) | Out-Null
+    # UIS_SET, UISF_HIDEFOCUS | UISF_HIDEACCEL: WM_CHANGEUISTATE to the
+    # window, and WM_UPDATEUISTATE to each control, in case a dialog keeps the
+    # first from them. A control takes the state without drawing itself
+    # again, so all of them are drawn again (RDW_INVALIDATE | RDW_ERASE |
+    # RDW_ALLCHILDREN | RDW_UPDATENOW).
+    $hide = [IntPtr]0x30001
+    [Win]::SendMessage($Window, 0x0127, $hide, [IntPtr]::Zero) | Out-Null
+    foreach ($c in [Win]::Children($Window)) { [Win]::SendMessage($c, 0x0128, $hide, [IntPtr]::Zero) | Out-Null }
+    [Win]::RedrawWindow($Window, [IntPtr]::Zero, [IntPtr]::Zero, 0x0185) | Out-Null
+    Start-Sleep -Milliseconds 500
+    $r = [Win]::Frame($Window)
+    $size = New-Object Drawing.Size ($r.Right - $r.Left), ($r.Bottom - $r.Top)
+    $bmp = New-Object Drawing.Bitmap $size.Width, $size.Height
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $size)
+    $bmp.Save("$out\$Name.png", [Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+    "$Name.png: $($size.Width) x $($size.Height)" | Out-Host
 }
 
 # A control's text as it reads: without its access key's ampersand or the
@@ -105,6 +174,50 @@ function Push-Button([IntPtr] $Window, [string] $Text) {
 # Whether a checkbox is ticked (BM_GETCHECK).
 function Test-Checked([IntPtr] $Box) {
     [Win]::SendMessage($Box, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32() -eq 1
+}
+
+# Fails unless a checkbox of $Page whose text is like $Text is there, ticked
+# or not as $Ticked says, and grayed out or not as $Grayed says.
+function Assert-Box([IntPtr] $Page, [string] $Text, [bool] $Ticked, [bool] $Grayed = $false) {
+    $box = Find-Control $Page $Text
+    if ($null -eq $box) { throw "there's no checkbox $Text" }
+    if ((Test-Checked $box) -ne $Ticked) { throw "$Text is $(('unticked', 'ticked')[[int](Test-Checked $box)])" }
+    if ([Win]::IsWindowEnabled($box) -eq $Grayed) { throw "$Text is $(('grayed out', 'enabled')[[int][Win]::IsWindowEnabled($box)])" }
+}
+
+# msiexec with its pages, for the MSI at $Package, logging to C:\out\$Log.
+# It runs elevated, as everything the sandbox's user starts does, so Install
+# shows no UAC shield, as it does where UAC is on.
+function Start-Setup([string] $Package, [string] $Log) {
+    $p = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$Package`"", '/l*v', "`"$out\$Log`""
+    # Without its handle taken while it runs, its ExitCode stays empty.
+    $null = $p.Handle
+    $p
+}
+
+# The page of setup whose title is $Title, once it shows.
+function Wait-Page([Diagnostics.Process] $Setup, [string] $Title, [int] $Seconds = 120) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
+        foreach ($w in [Win]::TopLevel()) {
+            if ([Win]::Pid($w) -eq $Setup.Id -and [Win]::IsWindowVisible($w) -and $null -ne (Find-Control $w $Title)) {
+                # Drawn whole.
+                Start-Sleep -Seconds 1
+                return $w
+            }
+        }
+        if ($Setup.HasExited) { throw "setup ended ($($Setup.ExitCode)) before its $Title page" }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "setup never showed its $Title page"
+}
+
+# Presses Finish on the last page, and fails unless setup then ends, and
+# succeeds.
+function Complete-Setup([Diagnostics.Process] $Setup, [IntPtr] $Page) {
+    Push-Button $Page 'Finish'
+    if (-not $Setup.WaitForExit(60000)) { throw "setup didn't end" }
+    if ($Setup.ExitCode -ne 0) { throw "setup ended with $($Setup.ExitCode)" }
 }
 
 # Waits up to $Minutes for the clock to pass the check, which the probe

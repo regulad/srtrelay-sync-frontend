@@ -23,23 +23,6 @@ $package = "C:\msi\$Msi"
 $version = $Msi -replace '^srtrelay-sync-frontend-(.+)-x64\.msi$', '$1'
 $uninstall = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
 
-# The page of setup whose title is $Title, once it shows.
-function Wait-Page([Diagnostics.Process] $Setup, [string] $Title, [int] $Seconds = 120) {
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
-        foreach ($w in [Win]::TopLevel()) {
-            if ([Win]::Pid($w) -eq $Setup.Id -and [Win]::IsWindowVisible($w) -and $null -ne (Find-Control $w $Title)) {
-                # Drawn whole.
-                Start-Sleep -Seconds 1
-                return $w
-            }
-        }
-        if ($Setup.HasExited) { throw "setup ended ($($Setup.ExitCode)) before its $Title page" }
-        Start-Sleep -Milliseconds 500
-    }
-    throw "setup never showed its $Title page"
-}
-
 # The products installed under the frontend's name, with their versions.
 function Get-Installed {
     @(Get-ItemProperty $uninstall | Where-Object DisplayName -EQ 'srtrelay-sync-frontend')
@@ -77,27 +60,19 @@ try {
 
     # Through the pages, with the clock's checkbox, vMix's two and Done's Open
     # ticked, as they are by default.
-    $setup = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$package`"", '/l*v', "`"$out\msi-install.log`""
-    $null = $setup.Handle
+    $setup = Start-Setup $package 'msi-install.log'
     foreach ($title in 'License', 'Privacy') { Push-Button (Wait-Page $setup $title) 'Next' }
     $clock = Wait-Page $setup 'Clock'
-    $keep = Find-Control $clock "Keep this computer's clock accurate"
-    if ($null -eq $keep -or -not (Test-Checked $keep)) { throw "the Clock page's checkbox is missing or unticked" }
+    Assert-Box $clock "Keep this computer's clock accurate" $true
     Push-Button $clock 'Next'
     $vmix = Wait-Page $setup 'vMix'
-    foreach ($label in 'Open srtrelay-sync-frontend when vMix starts', 'Close it when vMix closes') {
-        $box = Find-Control $vmix $label
-        if ($null -eq $box -or -not (Test-Checked $box) -or -not [Win]::IsWindowEnabled($box)) { throw "the vMix page's $label is missing, unticked or grayed out" }
-    }
+    foreach ($label in 'Open srtrelay-sync-frontend when vMix starts', 'Close it when vMix closes') { Assert-Box $vmix $label $true }
     if ($null -eq (Find-Control $vmix "vMix is installed: $VMixExe")) { throw "the vMix page doesn't say where vMix is" }
     Push-Button $vmix 'Install'
     $done = Wait-Page $setup 'Done' 600
     if ($null -eq (Find-Control $done 'srtrelay-sync-frontend is installed.*')) { throw "the Done page doesn't say it's installed" }
-    $open = Find-Control $done 'Open srtrelay-sync-frontend'
-    if ($null -eq $open -or -not (Test-Checked $open)) { throw "the Done page's Open is missing or unticked" }
-    Push-Button $done 'Finish'
-    if (-not $setup.WaitForExit(60000)) { throw "setup didn't end" }
-    if ($setup.ExitCode -ne 0) { throw "setup ended with $($setup.ExitCode)" }
+    Assert-Box $done 'Open srtrelay-sync-frontend' $true
+    Complete-Setup $setup $done
     'installed through the pages'
     if ($older) { Assert-Quit $older 'the upgrade' 'msi-install.log' }
     $frontend = Assert-Running 'Done'

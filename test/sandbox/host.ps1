@@ -1,5 +1,6 @@
-# What run.ps1 and stop.ps1 share on the host, in PowerShell 7: dot-sourced
-# by both, after their parameters. Adapted from ChronoTV's
+# What run.ps1, screenshots.ps1 and stop.ps1 share on the host, in
+# PowerShell 7: dot-sourced by each, after its parameters. Adapted from
+# ChronoTV's
 # (test/sandbox/host.ps1 in regulad/ChronoTV), which found what it says about
 # Windows Sandbox.
 
@@ -171,4 +172,60 @@ function Wait-File([string] $path, [int] $minutes) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-Path $path) -and $sw.Elapsed.TotalMinutes -lt $minutes) { Start-Sleep -Seconds 5 }
     Test-Path $path
+}
+
+# The MSI a run installs: $Msi, or the newest in target\msi. Its name has to
+# be the builder's, from which install.ps1 reads its version.
+function Resolve-Msi([string] $Msi) {
+    if (-not $Msi) {
+        $Msi = (Get-ChildItem (Join-Path $repo 'target\msi') -Filter 'srtrelay-sync-frontend-*-x64.msi' -ErrorAction Ignore |
+            Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+    }
+    if (-not $Msi -or -not (Test-Path $Msi)) { throw 'No MSI: build it, or name one with -Msi.' }
+    (Resolve-Path $Msi).Path
+}
+
+# Builds the clock probe, which Wait-Clock runs in the sandbox, with the C
+# runtime linked in, as the custom actions are: Windows Sandbox has no Visual
+# C++ runtime. For the target named, so that it's built apart from the
+# workspace's own builds, whose flags this replaces.
+function Build-Probe {
+    $env:CARGO_ENCODED_RUSTFLAGS = '-Ctarget-feature=+crt-static'
+    try {
+        cargo build --locked --manifest-path (Join-Path $repo 'Cargo.toml') --package srtrelay-sync-frontend-timesync --example srtrelay-sync-frontend-timesync-probe --target x86_64-pc-windows-msvc | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'The clock probe failed to build.' }
+    } finally {
+        Remove-Item Env:CARGO_ENCODED_RUSTFLAGS
+    }
+}
+
+# Starts a sandbox, with networking, for Windows Time to sync, and this
+# folder as C:\kit, $Msi's as C:\msi, $From's as C:\from, the clock probe's
+# as C:\probe, and $Work as C:\out, which the sandbox writes. Records its ID,
+# for whatever stops this run (Stop-HiddenRun), and returns it.
+function Start-KitSandbox([string] $Work, [string] $Msi, [string] $From) {
+    Get-Command wsb -CommandType Application | Out-Null
+    $map = [Collections.Generic.List[object]]::new()
+    $map.Add(@($PSScriptRoot, 'C:\kit', 'true'))
+    $map.Add(@((Split-Path $Msi), 'C:\msi', 'true'))
+    if ($From) { $map.Add(@((Split-Path $From), 'C:\from', 'true')) }
+    $map.Add(@((Join-Path $repo 'target\x86_64-pc-windows-msvc\debug\examples'), 'C:\probe', 'true'))
+    $map.Add(@($Work, 'C:\out', 'false'))
+    $folders = ($map | ForEach-Object {
+            "<MappedFolder><HostFolder>$([Security.SecurityElement]::Escape($_[0]))</HostFolder><SandboxFolder>$($_[1])</SandboxFolder><ReadOnly>$($_[2])</ReadOnly></MappedFolder>"
+        }) -join ''
+    $xml = "<Configuration><Networking>Enable</Networking><MemoryInMB>4096</MemoryInMB><MappedFolders>$folders</MappedFolders></Configuration>"
+    $id = (wsb start --config $xml --raw | ConvertFrom-Json).Id
+    Add-Content $record $id
+    $id
+}
+
+# Runs a script of this folder's in sandbox $Id, as $As, and waits up to
+# $Minutes for it to finish, printing its transcript from $Work. Returns
+# whether it passed, by its transcript.
+function Invoke-Guest([string] $Id, [string] $Work, [string] $As, [string] $Name, [string] $Arguments, [int] $Minutes) {
+    wsb exec --id $Id -r $As -c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\kit\$Name.ps1 $Arguments" | Out-Null
+    if (-not (Wait-File "$Work\$Name.done" $Minutes)) { throw "$Name.ps1 never finished." }
+    Get-Content "$Work\$Name.txt" | Where-Object { $_ -notmatch '^(\*{10,}|Windows PowerShell transcript|Start time|End time|Username|RunAs User|Configuration Name|Machine|Host Application|Process ID|PS(Version|Edition|CompatibleVersions|RemotingProtocolVersion)|BuildVersion|CLRVersion|WSManStackVersion|SerializationVersion|Transcript started)' } | Out-Host
+    -not (Select-String -Path "$Work\$Name.txt" -Pattern '^FAILED' -Quiet)
 }

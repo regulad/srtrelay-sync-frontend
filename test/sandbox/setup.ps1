@@ -1,4 +1,5 @@
-# run.ps1's setup, as SYSTEM in Windows Sandbox (Windows PowerShell 5.1).
+# run.ps1's and screenshots.ps1's setup, as SYSTEM in Windows Sandbox
+# (Windows PowerShell 5.1).
 # Turns Smart App Control off, which blocks a build that isn't signed, and
 # sets DO_NOT_TRACK, so that an MSI built with a DSN reports nothing.
 
