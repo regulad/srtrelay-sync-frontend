@@ -7,9 +7,14 @@ the same instant. Other programs on the machine can read that time from it.
 
 ![srtrelay-sync-frontend's window, with three sources aligned and played by vMix](screenshots/window-running.png)
 
+| vMix calling three publishers, 20, 70 and 200 ms away | vMix calling them through srtrelay-sync-frontend |
+| --- | --- |
+| ![vMix's output of three publishers it calls itself, each showing a different time](screenshots/vmix-output-direct.png) | ![vMix's output of the same publishers through srtrelay-sync-frontend, each showing the same time](screenshots/vmix-output-relayed.png) |
+
 > srtrelay-sync-frontend lines the streams up as best it can, but they may
 > not be perfectly aligned: in testing, vMix's inputs could still be a few
-> frames apart.
+> frames apart. The screenshots above were captured with the testing tools
+> in `test/`.
 
 > This project is intended as a workaround for those that rely on vMix in
 > their productions and are not at liberty to use a more extensible piece of
