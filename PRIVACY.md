@@ -1,6 +1,6 @@
 # srtrelay-sync-frontend privacy policy
 
-*Effective 13 December 2026. Publisher: Parker Wahle, regulad@regulad.xyz.*
+*Effective 14 December 2026. Publisher: Parker Wahle, regulad@regulad.xyz.*
 
 srtrelay-sync-frontend is a program for the computer that runs vMix. It calls SRT sources, lines their frames up by the time each frame carries, and relays them to vMix on this computer. It comes as two programs: the frontend itself, and its installer.
 
@@ -19,7 +19,7 @@ To find and fix problems, srtrelay-sync-frontend's releases send crash reports a
 - **Errors and crash reports:** what went wrong and where in srtrelay-sync-frontend's code, with what it logged before, and for the installer, the names (not the folders) of the program files that were loaded. The frontend reports a crash the next time it starts. The installer reports one only if it happens while the installer is running its own code, at its next step or the next time it runs.
 - **Usage statistics:**
   - Each time the frontend starts: whether it crashed the time before, whether it opened a sources file or Untitled (not which file), how many sources it has, and whether it showed its window, or that it couldn't start because another program held the name of its pipe.
-  - Each time it runs your sources, from Start/Restart until they stop: the clock slide and how many sources there are. For each source, how many of the frontend's calls to it got through and how many didn't, how many times srtrelay dropped or refused it, how many calls ended on an error, its delay and its longest delay, how far its alignment had got at the end, and the most receivers that played it at once. And how many programs read the time from the frontend's pipe, and the most at once. Where Windows stopped your sources, also whether it was signing you out, shutting down, or closing the frontend to service this computer.
+  - Each time it runs your sources, from Start/Restart until they stop: the clock slide and how many sources there are. For each source, how many of the frontend's calls to it got through and how many didn't, how many times it came later than the clock slide or with time stamps ahead of this computer's clock, how many times srtrelay refused it, how many calls ended on an error, its delay and its longest delay, how far its alignment had got at the end, and the most receivers that played it at once. And how many programs read the time from the frontend's pipe, and the most at once. Where Windows stopped your sources, also whether it was signing you out, shutting down, or closing the frontend to service this computer.
   - Each time you adopt a vMix preset's SRT callers: how it ended, whether vMix was running, vMix's version and edition, how many inputs were adopted, how many were left as they were and why (such as a listener, or a passphrase), and how many sources were made.
   - Each install, upgrade, repair, or removal: its steps, how it ended, whether it showed its pages, and the options chosen. For each, also whether it found an x86-64 processor with AVX2, which srtrelay-sync-frontend needs, whether it found vMix (not where), what Windows audited of programs starting and exiting before setup changed it, and why it refused to install, if it did.
 - **This computer:** srtrelay-sync-frontend's version, the Windows version, the processor, and the amount of memory.

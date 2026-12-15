@@ -586,13 +586,13 @@ func (a *app) endUsage(e *engine.Engine) {
 	t := a.usage
 	a.usage = nil
 	usage := e.Usage()
-	calls, dialFailures, drops, refusals, hangups := make([]int, len(usage)), make([]int, len(usage)),
+	calls, dialFailures, late, refusals, hangups := make([]int, len(usage)), make([]int, len(usage)),
 		make([]int, len(usage)), make([]int, len(usage)), make([]int, len(usage))
 	delays, maxDelays, states, receivers := make([]any, len(usage)), make([]any, len(usage)),
 		make([]string, len(usage)), make([]int, len(usage))
 	status := diagnostics.OK
 	for i, u := range usage {
-		calls[i], dialFailures[i], drops[i], refusals[i], hangups[i] = u.Calls, u.DialFailures, u.Drops, u.Refusals, u.Hangups
+		calls[i], dialFailures[i], late[i], refusals[i], hangups[i] = u.Calls, u.DialFailures, u.Late, u.Refusals, u.Hangups
 		if u.HasDelay {
 			delays[i], maxDelays[i] = -u.Delay.Milliseconds(), -u.MaxDelay.Milliseconds()
 		}
@@ -606,7 +606,7 @@ func (a *app) endUsage(e *engine.Engine) {
 	}
 	t.Set("source.calls", calls)
 	t.Set("source.dial_failures", dialFailures)
-	t.Set("source.drops", drops)
+	t.Set("source.late", late)
 	t.Set("source.refusals", refusals)
 	t.Set("source.hangups", hangups)
 	t.Set("source.delay_ms", delays)
@@ -660,7 +660,7 @@ func (a *app) refresh() {
 	byName := map[string]engine.Status{}
 	for _, s := range statuses {
 		byName[s.Name] = s
-		late := s.State == "dropped"
+		late := beyondSlide(s)
 		if late && !a.late[s.Name] {
 			a.tray.ShowWarning(title, fmt.Sprintf("%s: %s. The clock slide is %s.", s.Name, describe(s), seconds(slide)))
 		}

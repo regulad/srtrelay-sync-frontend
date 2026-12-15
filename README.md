@@ -112,7 +112,8 @@ they publish to, such as [srtrelay](https://github.com/voc/srtrelay).
 4. Open the preset in vMix. Each source shows its delay, and how many inputs
    play it, as in the picture at the top of this page.
 5. If a source is late, slide the clock further back than the longest delay,
-   and press Start/Restart. A relay between your OBS machines and
+   and press Start/Restart. Until then, a late source plays as it arrives,
+   out of step with the others. A relay between your OBS machines and
    srtrelay-sync-frontend adds its own delay, which the clock slide covers
    too.
 6. Turn off Use Hardware Decoder for each input that Instant Replay records:

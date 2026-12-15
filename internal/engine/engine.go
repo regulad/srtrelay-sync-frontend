@@ -172,14 +172,12 @@ type Status struct {
 	// Err is why the last call ended or failed, or why srtrelay refused to publish it, if it
 	// did.
 	Err error
-	// State is srtrelay's state of the source's alignment, such as "aligned", "waiting",
-	// "no_stamps" or "dropped" (timesync/manager.go), empty while it isn't connected. A source
-	// srtrelay dropped stays "dropped", with the latency it was dropped at, while its caller
-	// publishes the call again or calls again, until the source gets past waiting.
+	// State is srtrelay's state of the source's alignment, one of the State constants, empty
+	// while it isn't connected.
 	State string
 	// Latency is from capture, by the source's time stamps, to its arrival here, if
-	// HasLatency. srtrelay drops a source whose latency is beyond the clock slide's length,
-	// or negative.
+	// HasLatency. A source whose latency is beyond the clock slide's length is late, and one
+	// whose latency is negative is ahead.
 	Latency    time.Duration
 	HasLatency bool
 	// Receivers is how many receivers play the source's relay stream, as vMix's inputs do, by

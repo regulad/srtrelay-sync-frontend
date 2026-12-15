@@ -26,12 +26,6 @@ func delay(latency time.Duration) string {
 
 // describe is a source's status line.
 func describe(s engine.Status) string {
-	if s.State == "dropped" && s.HasLatency {
-		if s.Latency < 0 {
-			return "dropped: its time stamps are " + seconds(-s.Latency) + " ahead of this computer's clock"
-		}
-		return "late: " + delay(s.Latency) + ", beyond the clock slide"
-	}
 	if !s.Connected {
 		if s.Err != nil {
 			return "calling again: " + s.Err.Error()
@@ -39,23 +33,37 @@ func describe(s engine.Status) string {
 		return "calling"
 	}
 	switch s.State {
-	case "aligned":
+	case engine.StateAligned:
 		if s.HasLatency {
 			return "aligned: " + delay(s.Latency)
 		}
 		return "aligned"
-	case "stale":
+	case engine.StateStale:
 		return "aligned, but no recent time stamps"
-	case "waiting":
+	case engine.StateLate:
+		if s.HasLatency {
+			return "late: " + delay(s.Latency) + ", beyond the clock slide, so it plays as it arrives"
+		}
+		return "late: beyond the clock slide, so it plays as it arrives"
+	case engine.StateAhead:
+		if s.HasLatency {
+			return "not aligned: its time stamps are " + seconds(-s.Latency) + " ahead of this computer's clock"
+		}
+		return "not aligned: its time stamps are ahead of this computer's clock"
+	case engine.StateWaiting:
 		return "waiting for time stamps"
-	case "no_stamps":
+	case engine.StateNoStamps:
 		return "not aligned: its frames carry no time stamps"
-	case "no_clock":
+	case engine.StateNoClock:
 		return "not aligned: its time stamps have no PCR to time them by"
-	case "dropped":
-		return "dropped"
 	}
 	return "connected"
+}
+
+// beyondSlide is whether a source can't be held at the clock slide: it comes later than the slide,
+// or with time stamps ahead of this computer's clock.
+func beyondSlide(s engine.Status) bool {
+	return s.Connected && (s.State == engine.StateLate || s.State == engine.StateAhead)
 }
 
 // callers is how many receivers play a stream, as vMix's inputs do, which its SRT inputs' Stream
@@ -88,9 +96,9 @@ func summarize(statuses []engine.Status) (string, health) {
 	for _, s := range statuses {
 		receivers += s.Receivers
 		switch {
-		case s.State == "dropped":
+		case beyondSlide(s):
 			late++
-		case s.Connected && (s.State == "aligned" || s.State == "stale"):
+		case s.Connected && (s.State == engine.StateAligned || s.State == engine.StateStale):
 			aligned++
 		}
 	}

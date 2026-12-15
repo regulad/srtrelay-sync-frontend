@@ -6,7 +6,7 @@ SRT sources, the streams of OBS machines running ChronoTV
 and relays each stream to vMix, on loopback, as an input of its own, so that
 the frames vMix gets together were rendered at the same instant. Other programs on the machine
 learn from it when the frames it relays were rendered (What else it feeds,
-below). Being srtrelay's alignment (`regulad/srtrelay`'s `feat/sync`) with
+below). Being srtrelay's alignment (`regulad/srtrelay`'s `sync`) with
 what a vMix machine needs around it, Parker named it srtrelay-sync-frontend
 (2026-12-11). Until then, it was the interposer, a name that the measurement
 tooling's identifiers keep (`interposer-measure`, `interposer-vcam`). The
@@ -39,17 +39,20 @@ project.
     isn't asked for anything. What vMix does is learned from its help and
     from measuring it. vMix may be run for experiments freely.
   - New code is Go (2026-12-11), so that the frontend builds srtrelay's
-    packages in from `feat/sync`, at a pinned commit, rather than running
+    packages in from Parker's fork, at a pinned commit, rather than running
     srtrelay beside it. What it adds is what belongs to a vMix machine
     alone: the named pipe, which is Windows', its service and packaging,
     and its configuration for vMix. Upstream declined the alignment itself
     (`voc/srtrelay#94`, closed: "this code doesn't belong in this
     repository"), so it lives in Parker's fork. The measurement tooling's
     senders, in `test/measure`, are Rust.
-  - The frontend takes srtrelay from that fork, at `feat/sync`'s
-    `2390389`, and nothing more goes onto `feat/sync`, as Parker decided:
-    what the frontend needs that srtrelay lacks, it does itself, through
-    srtrelay's exported packages. The fork keeps upstream's module path,
+  - The frontend takes srtrelay from that fork's `sync` branch, at a pinned
+    commit, as Parker decided. `feat/sync`, at `2390389`, is the alignment as
+    it was offered upstream, and stays as it is. `sync` carries on from it,
+    a branch not meant for upstream, as its name says, with the changes to
+    srtrelay's alignment the frontend needs: what srtrelay's exported
+    packages can already do, the frontend does itself. The fork keeps
+    upstream's module path,
     `github.com/voc/srtrelay`, so a `go.mod` takes it through a `replace`
     directive.
   - The frontend is an application the operator sees and drives, as Parker
@@ -314,19 +317,21 @@ project.
   name exists, so the frontend can't start while another program holds the
   name. `winres_test.go` holds `--start` and `--quit` to the custom
   actions' (`vmix.rs`).
-- **A source srtrelay drops keeps its delay on screen.** srtrelay forgets a
-  stream's statistics once it drops it (`timesync/manager.go`), so each
-  caller runs a `timesync.Tracker` of its own over the call's packets, as
-  srtrelay's publishing path does. A publication that srtrelay ended without
-  a read error is one it dropped (`srt/server.go`, `publish`).
-- **A source srtrelay drops or refuses keeps its call.** The caller hands
-  srtrelay the same call again, and hangs up only when a read from it fails,
-  at Start/Restart, or as the frontend quits. srtrelay's `Server.Handle`
-  closes the connection it handled (`srt/server.go`), so the caller hands it
-  one whose `Close` does nothing. Until it publishes the call again, the
-  caller reads and discards it (`republishDelay`, or `redialDelay` after a
-  refusal), since srtrelay frees a dropped stream's name just after dropping
-  it (`relay/relay.go`, `Publish`).
+- **A source later than the clock slide keeps playing,** as Parker asked:
+  srtrelay keeps it aligned, `late`, so that each of its packets, due
+  before it arrives, goes as it arrives, as close to the slide as it can,
+  and holds them again once the source arrives in time. A source whose time
+  stamps are ahead of this computer's clock, `ahead`, passes straight
+  through, as Parker decided (`timesync/manager.go` on `sync`). Each one's
+  status line says so, and the tray warns of it.
+- **A source srtrelay refuses keeps its call.** The caller hands srtrelay
+  the same call again, and hangs up only when a read from it fails, at
+  Start/Restart, or as the frontend quits. srtrelay's `Server.Handle` closes
+  the connection it handled (`srt/server.go`), so the caller hands it one
+  whose `Close` does nothing. Until it publishes the call again, the caller
+  reads and discards it (`redialDelay`). srtrelay's publishing path ends
+  only on a read's error, so a publication that ends before any read is one
+  it refused: another publisher holds the name.
 - **The clock slide goes back an hour at most** (`engine.MaxSlide`), as
   ChronoTV's does, as Parker decided. srtrelay holds every source's packets
   for the slide's length, so a slide that long takes gigabytes of memory.
@@ -353,7 +358,7 @@ project.
     and 200 ms away, v0.9.0's callers read delays of 980, 979, 962 and
     1093 ms, and v0.13.0's 987 to 999, 1020 to 1027, 1071 to 1074 and
     1193 to 1196 ms. So v0.9.0 left SRT almost no time to resend a lost
-    packet from the source 70 ms away. srtrelay's `feat/sync` pins v0.9.0,
+    packet from the source 70 ms away. srtrelay's `sync` pins v0.9.0,
     so `go.mod` requires a later one itself, which Go builds srtrelay's
     packages with too.
   - A `MainWindow` of `tailscale/walk` shows its toolbar, though it has no

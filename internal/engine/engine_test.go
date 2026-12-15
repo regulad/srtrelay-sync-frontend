@@ -102,7 +102,8 @@ func TestEngine(t *testing.T) {
 	untimed, timed := freePort(t), freePort(t)
 	// A stream without time stamps, which srtrelay passes straight through.
 	serve(t, untimed, "live/untimed", srtrelayFile(t, "mpegts/h264_long.ts"))
-	// A stream stamped long before now, which srtrelay drops as too late.
+	// A stream stamped long before now, later than any clock slide, which srtrelay relays as it
+	// arrives.
 	timedCalls := serve(t, timed, "live/timed", srtrelayFile(t, "testdata/h264_0604.ts"))
 
 	port := freePort(t)
@@ -120,35 +121,50 @@ func TestEngine(t *testing.T) {
 	defer e.Stop()
 
 	waitFor(t, e, 0, func(s Status) bool { return s.Connected && s.State != "" })
-	dropped := waitFor(t, e, 1, func(s Status) bool { return s.State == "dropped" })
-	if !dropped.HasLatency || dropped.Latency < time.Hour {
-		t.Errorf("dropped source's latency: %+v", dropped)
-	}
-	// srtrelay drops the timed stream each time it's published, and its caller publishes the
-	// same call again rather than calling again.
-	deadline := time.Now().Add(15 * time.Second)
-	for publishes := 0; publishes < 3; {
-		if time.Now().After(deadline) {
-			t.Fatalf("the dropped source was published %d times", publishes)
-		}
-		time.Sleep(50 * time.Millisecond)
-		e.callers[1].mu.Lock()
-		publishes = e.callers[1].publishes
-		e.callers[1].mu.Unlock()
-	}
-	if calls := timedCalls.Load(); calls != 1 {
-		t.Errorf("the dropped source was called %d times, want 1", calls)
-	}
-	if s := e.Statuses()[1]; !s.Connected || s.State != "dropped" {
-		t.Errorf("the dropped source after publishing again: %+v", s)
+	late := waitFor(t, e, 1, func(s Status) bool { return s.State == StateLate })
+	if !late.HasLatency || late.Latency < time.Hour {
+		t.Errorf("the late source's latency: %+v", late)
 	}
 
-	// A receiver plays the untimed stream from loopback, as vMix's input does.
+	// Receivers play both streams from loopback, as vMix's inputs do: the late one too, as its
+	// packets arrive.
+	for i, name := range []string{"untimed", "timed"} {
+		play(t, port, name, func() {
+			if got := e.Statuses()[i].Receivers; got != 1 {
+				t.Errorf("the %s stream's receivers: %d, want 1", name, got)
+			}
+		})
+	}
+	// The late source stays published, on its first call.
+	e.callers[1].mu.Lock()
+	publishes := e.callers[1].publishes
+	e.callers[1].mu.Unlock()
+	if publishes != 1 {
+		t.Errorf("the late source was published %d times, want 1", publishes)
+	}
+	if calls := timedCalls.Load(); calls != 1 {
+		t.Errorf("the late source was called %d times, want 1", calls)
+	}
+
+	// What the usage statistics count of the run.
+	usage := e.Usage()
+	if u := usage[0]; u.Calls != 1 || u.Late != 0 || u.MaxReceivers != 1 || u.Panicked {
+		t.Errorf("the untimed source's usage: %+v", u)
+	}
+	if u := usage[1]; u.Calls != 1 || u.Late < 1 || u.Refusals != 0 || u.State != StateLate || !u.HasDelay || u.MaxDelay < time.Hour {
+		t.Errorf("the late source's usage: %+v", u)
+	}
+}
+
+// play reads 100 packets of the stream named name from the engine on port, as vMix's input plays
+// it, or fails the test, then calls playing before it hangs up.
+func play(t *testing.T, port uint16, name string, playing func()) {
+	t.Helper()
 	config := gosrt.DefaultConfig()
-	config.StreamId = "play/untimed"
+	config.StreamId = "play/" + name
 	conn, err := gosrt.Dial("srt", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), config)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("playing %s: %v", name, err)
 	}
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -158,26 +174,14 @@ func TestEngine(t *testing.T) {
 		conn.Close()
 	}()
 	buf := make([]byte, 1500)
-	received := 0
-	for received < 100*1316 {
+	for received := 0; received < 100*1316; {
 		n, err := conn.Read(buf)
 		if err != nil {
-			t.Fatalf("after %d bytes: %v", received, err)
+			t.Fatalf("playing %s, after %d bytes: %v", name, received, err)
 		}
 		received += n
 	}
-	if got := e.Statuses()[0].Receivers; got != 1 {
-		t.Errorf("the untimed stream's receivers: %d, want 1", got)
-	}
-
-	// What the usage statistics count of the run.
-	usage := e.Usage()
-	if u := usage[0]; u.Calls != 1 || u.Drops != 0 || u.MaxReceivers != 1 || u.Panicked {
-		t.Errorf("the untimed source's usage: %+v", u)
-	}
-	if u := usage[1]; u.Calls != 1 || u.Drops < 2 || u.State != "dropped" || !u.HasDelay || u.MaxDelay < time.Hour {
-		t.Errorf("the dropped source's usage: %+v", u)
-	}
+	playing()
 }
 
 func TestStartRefusesTakenPort(t *testing.T) {
