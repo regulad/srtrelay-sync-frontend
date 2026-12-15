@@ -72,6 +72,7 @@ foreach ($file in Get-VMixUserFile) {
 # loaded, an interruption included (which skips catch, but not finally),
 # stops vMix and puts the files back.
 $started = $false
+$id = $null
 try {
     foreach ($file in Get-VMixUserFile) {
         if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination "$file.interposer-backup" }
@@ -104,7 +105,9 @@ try {
 } finally {
     if (-not $started) {
         # A warning, so that the failure that brought us here still shows.
-        try { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') -Desktop $Desktop }
+        $stop = @{ Desktop = $Desktop }
+        if ($id) { $stop.Id = $id }
+        try { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') @stop }
         catch { Write-Warning "stop-vmix.ps1 failed too: $_" }
     }
 }

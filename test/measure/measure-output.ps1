@@ -205,7 +205,7 @@ try {
     if ($Transport -eq 'OMT') { & (Join-Path $PSScriptRoot 'send-omt.ps1') -Stop }
     elseif ($Transport -eq 'Camera') { & (Join-Path $PSScriptRoot 'send-vcam.ps1') -Stop }
     else { & (Join-Path $PSScriptRoot 'send-srt.ps1') -Stop -BasePort $BasePort }
-    if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') }
+    if ($vmixStarted) { & (Join-Path $PSScriptRoot 'stop-vmix.ps1') -Id $vmix.Id }
     if ($relay) { Stop-Process -Id $relay.Id -Force -ErrorAction SilentlyContinue; $relay.WaitForExit(10000) | Out-Null }
     Remove-VMixWorkFolder -Path $folder.FullName
 }

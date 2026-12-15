@@ -130,12 +130,13 @@ function Start-VMix([string] $Preset) {
     $vmix = & (Join-Path $measure 'start-vmix.ps1') -Preset $Preset -TimeoutSeconds 150 `
         -Setting (New-VMixAudioOutputSetting -MasterOutput None -Headphones None)
     $script:vmixStarted = $true
+    $script:vmixId = $vmix.Id
     # Its outputs play to no device, so the publishers' beeps aren't heard.
     Assert-PlaysNowhere $vmix.Id
 }
 
 function Stop-VMix {
-    & (Join-Path $measure 'stop-vmix.ps1')
+    & (Join-Path $measure 'stop-vmix.ps1') -Id $script:vmixId
     $script:vmixStarted = $false
 }
 
