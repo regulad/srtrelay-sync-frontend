@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! srtrelay-sync-frontend-msi: builds srtrelay-sync-frontend's Windows
-//! Installer package, as ChronoTV's, beamdump's and Koala's are built: with
-//! Windows' own tools only, the Windows Installer API (`msi.dll`) writing the
-//! database and `makecab` packing the files, through `fe-msi-kit`.
+//! Installer package, for winget as `Regulad.srtrelay-sync-frontend`, as
+//! ChronoTV's, beamdump's and Koala's are built: with Windows' own tools
+//! only, the Windows Installer API (`msi.dll`) writing the database and
+//! `makecab` packing the files, through `fe-msi-kit`.
 //!
 //! ```text
 //! cargo run -p srtrelay-sync-frontend-msi [-- --no-build] [--out PATH]
+//! cargo run -p srtrelay-sync-frontend-msi -- winget --msi MSI --url URL [--out DIR]
 //! ```
 //!
 //! First it builds what the package installs, as beamdump's builder does,
@@ -41,15 +43,18 @@
 //! - `srtrelay-sync-frontend.exe`, with a shortcut to it in the Start menu,
 //!   as Koala's package makes one;
 //! - the license, `LICENSE.md`;
-//! - the privacy policy, `PRIVACY.md`, which the pages show too;
+//! - the privacy policy, `PRIVACY.md`, which the pages show too, and which
+//!   winget's manifests link as of the release's tag;
 //! - the third-party notices, `THIRD-PARTY-NOTICES.txt`, written as it
 //!   packages ([`notices`]).
 //!
 //! It installs only on an x86-64 PC whose processor has AVX2, which the
 //! frontend is compiled for (`GOAMD64=v3`), as the custom actions'
-//! `CheckProcessor` finds. A newer version replaces an older one, and a
-//! rebuild of the same version replaces itself; an older one won't install
-//! over a newer one. Removing it leaves the frontend's settings and sources
+//! `CheckProcessor` finds. It needs nothing else installed, so the manifests
+//! [`winget`] writes have no dependencies: the custom actions link the C
+//! runtime in, and the frontend is a Go program. A newer version replaces an
+//! older one, and a rebuild of the same version replaces itself; an older one
+//! won't install over a newer one. Removing it leaves the frontend's settings and sources
 //! files, in `%LOCALAPPDATA%` and wherever the operator saved them.
 //!
 //! **A running copy** quits before its file is replaced or removed: the
@@ -87,10 +92,11 @@ mod ui;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use fe_msi_kit::winget::{self, Manifest};
 use fe_msi_kit::{
     Architecture, CA_CONTINUE, CA_DEFERRED, CA_DLL, CA_NO_IMPERSONATE, COMPONENT_64BIT, Database, Payload, Result,
     Summary, Table, UPGRADE_MAX_INCLUSIVE, UPGRADE_MIGRATE_FEATURES, UPGRADE_ONLY_DETECT, date_product_version,
-    file_table, media_table, n, new_guid, s, schema, sequence, version_string, with_sizes,
+    file_table, media_table, n, new_guid, package_properties, s, schema, sequence, version_string, with_sizes,
 };
 
 // GUIDs that never change, each generated with PowerShell 7.6.11's
@@ -191,6 +197,8 @@ const VERSION_PROPERTY: &str = "SrtrelaySyncFrontendVersion";
 /// As ChronoTV's, Koala's and Warlock's packages' publisher.
 const MANUFACTURER: &str = "Regulad";
 const PRODUCT: &str = "srtrelay-sync-frontend";
+/// The winget package, which 30rock's manifests depend on.
+const PACKAGE: &str = "Regulad.srtrelay-sync-frontend";
 const REPOSITORY: &str = "https://github.com/regulad/srtrelay-sync-frontend";
 const DESCRIPTION: &str = "Lines up SRT streams by when their frames were rendered, and relays them to vMix";
 const CABINET: &str = "frontend.cab";
@@ -707,17 +715,79 @@ fn build(root: &Path, no_build: bool, out: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// The package's file name.
+/// The package's file name, which build.yml and winget's manifests take it by.
 fn package_name(version: &str) -> String {
     format!("{PRODUCT}-{version}-{}.msi", Architecture::X64.winget())
 }
 
-const USAGE: &str = "usage: srtrelay-sync-frontend-msi [--no-build] [--out PATH]";
+/// What winget's manifests say of srtrelay-sync-frontend besides what its
+/// package records. `version` is the frontend's, and `package_version`
+/// winget's of it.
+fn manifest<'a>(version: &str, package_version: &'a str) -> Manifest<'a> {
+    Manifest {
+        package: PACKAGE,
+        name: PRODUCT,
+        generator: "srtrelay-sync-frontend-msi",
+        license: "AGPL-3.0-or-later",
+        short_description: DESCRIPTION,
+        // The privacy policy as of this version's tag: build.yml tags the
+        // version itself, with no `v`.
+        privacy_url: Some(format!("{REPOSITORY}/blob/{version}/PRIVACY.md")),
+        dependencies_note: None,
+        dependencies: &[],
+        package_version: Some(package_version),
+    }
+}
+
+/// Writes winget's three manifests (version, installer, default locale) for
+/// the x64 package at `msi`, downloaded from `url`, into `out` (by default
+/// `target/msi/winget/<version>`), as 30rock's and ChronoTV's builders do.
+fn winget(msi: &Path, url: &str, out: Option<PathBuf>) -> Result<()> {
+    let properties = package_properties(msi)?;
+    let version = properties
+        .get(VERSION_PROPERTY)
+        .cloned()
+        .ok_or_else(|| format!("{}: no {VERSION_PROPERTY} property", msi.display()))?;
+    // The frontend's version, which winget carries as its own, with `.1` for
+    // `_1` (`date_package_version`); winget knows the installed product by
+    // its ProductVersion.
+    let package_version = winget::date_package_version(&version);
+    let manifest = manifest(&version, &package_version);
+    let installer =
+        winget::Installer { architecture: Architecture::X64, msi, properties: &properties, url, dependencies: &[] };
+    let manifests = winget::manifests_for(&manifest, &[installer])?;
+    let dir = out.unwrap_or_else(|| target(&root()).join("msi").join("winget").join(&version));
+    std::fs::create_dir_all(&dir)?;
+    for (name, text) in manifests {
+        std::fs::write(dir.join(&name), text)?;
+        println!("{}", dir.join(name).display());
+    }
+    Ok(())
+}
+
+const USAGE: &str = "usage: srtrelay-sync-frontend-msi [--no-build] [--out PATH]\n       \
+                     srtrelay-sync-frontend-msi winget --msi MSI --url URL [--out DIR]";
 
 fn main() -> Result<()> {
     let root = root();
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "winget") {
+        args.next();
+        let (mut msi, mut url, mut out) = (None, None, None);
+        while let Some(a) = args.next() {
+            match a.as_str() {
+                "--msi" => msi = Some(PathBuf::from(args.next().ok_or("--msi needs a package")?)),
+                "--url" => url = Some(args.next().ok_or("--url needs where winget downloads it from")?),
+                "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a folder")?)),
+                _ => return Err(format!("unknown argument {a}\n{USAGE}").into()),
+            }
+        }
+        let (Some(msi), Some(url)) = (msi, url) else {
+            return Err(format!("winget needs --msi and --url\n{USAGE}").into());
+        };
+        return winget(&msi, &url, out);
+    }
     let (mut no_build, mut out) = (false, None);
-    let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--no-build" => no_build = true,
@@ -1026,6 +1096,23 @@ mod tests {
     #[test]
     fn the_package_is_named_by_its_version() {
         assert_eq!(package_name("2026.12.13_1"), "srtrelay-sync-frontend-2026.12.13_1-x64.msi");
+    }
+
+    /// winget's manifests are `Regulad.srtrelay-sync-frontend`'s, which
+    /// 30rock's depend on, link the privacy policy as of the version's tag,
+    /// carry winget's version of a later release of the day, and have no
+    /// dependencies.
+    #[test]
+    fn the_winget_package_is_srtrelay_sync_frontend() {
+        let manifest = manifest("2026.12.13_1", "2026.12.13.1");
+        assert_eq!(manifest.package, "Regulad.srtrelay-sync-frontend");
+        assert_eq!(
+            manifest.privacy_url.as_deref(),
+            Some("https://github.com/regulad/srtrelay-sync-frontend/blob/2026.12.13_1/PRIVACY.md")
+        );
+        assert_eq!(manifest.package_version, Some("2026.12.13.1"));
+        assert_eq!(winget::date_package_version("2026.12.13_1"), "2026.12.13.1");
+        assert!(manifest.dependencies.is_empty() && manifest.dependencies_note.is_none());
     }
 
     /// Any other build leaves the frontend's DSN out, a trial's builds it

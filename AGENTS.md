@@ -493,6 +493,14 @@ The installer's own diagnostics are under The installer, below.
   (`.github/workflows/check.yml`), which builds and tests the MSI, unsigned.
   `main.rs` holds the tables, `ui.rs` the pages, `license.rs` the License
   and Privacy pages' text, and `notices.rs` `THIRD-PARTY-NOTICES.txt`.
+- **winget's manifests are `Regulad.srtrelay-sync-frontend`'s,** which
+  30rock's depend on: `cargo run --locked -p srtrelay-sync-frontend-msi --
+  winget --msi <MSI> --url <URL>` writes them for a package, as 30rock's and
+  ChronoTV's builders do, with the version its `SrtrelaySyncFrontendVersion`
+  records (`_1` as `.1`) and the privacy policy as of the tag. They have no
+  dependencies: the custom actions link the C runtime in, and the frontend is
+  a Go program. Releases carry them; nothing here submits them to
+  `microsoft/winget-pkgs`.
 - **It installs per machine,** into `C:\Program Files\srtrelay-sync-frontend`:
   the frontend, `LICENSE.md`, `PRIVACY.md` and `THIRD-PARTY-NOTICES.txt`,
   with a shortcut in the Start menu. Its pages are License, Privacy, Clock,
@@ -589,7 +597,8 @@ The installer's own diagnostics are under The installer, below.
     `regulad/homelab` manages both, their secrets, and the refs each admits.
   - A tag is a release's date, without a `v`, and annotated: its message is
     the release's notes. Its run fails unless the tag is the frontend's
-    version, and publishes a GitHub release with the MSI. It also uploads
+    version, and publishes a GitHub release with the MSI and winget's
+    manifests for it, which a job of their own writes. It also uploads
     the custom actions' DLL and PDB to Sentry, and makes the release there,
     with its commits and a `deploy` (Sentry's term) to `production`.
   - The jobs that compile read `check.yml`'s caches, under one key

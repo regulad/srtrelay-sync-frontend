@@ -1,6 +1,6 @@
 [package]
 name = "srtrelay-sync-frontend-msi"
-description = "Builds srtrelay-sync-frontend's MSI with Windows' own Windows Installer API and makecab, on fe-msi-kit"
+description = "Builds srtrelay-sync-frontend's MSI with Windows' own Windows Installer API and makecab, and its winget manifests, on fe-msi-kit"
 # The builder's own version, which nothing reads: the package's is the
 # frontend's (cmd/srtrelay-sync-frontend/winres/winres.json), read from the
 # program (`main.rs`).
