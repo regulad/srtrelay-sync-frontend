@@ -14,7 +14,7 @@ require (
 	github.com/tailscale/win v0.0.0-20260619195133-2d76c33a64c1
 	github.com/tc-hib/winres v0.3.1
 	github.com/voc/srtrelay v1.4.1-0.20261206072151-23903894d18a
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
