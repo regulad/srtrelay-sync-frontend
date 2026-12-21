@@ -521,7 +521,7 @@ dependencies = [
  "cc",
  "cmake",
  "srtrelay-sync-frontend-timesync",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -538,7 +538,7 @@ dependencies = [
  "srtrelay-sync-frontend-diagnostics",
  "srtrelay-sync-frontend-timesync",
  "windows",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -546,7 +546,7 @@ name = "srtrelay-sync-frontend-timesync"
 version = "0.0.0"
 dependencies = [
  "bitflags",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
