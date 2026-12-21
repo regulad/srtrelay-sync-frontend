@@ -52,7 +52,7 @@ cc = "1"
 # say it follows SemVer, and its versions are 0.x, which SemVer promises
 # nothing for, so pinned exactly (checked 2026-12-13).
 cmake = "=0.1.58"
-windows-sys = "0.61"
+windows-sys = "0.101"
 
 # The custom actions' debug information goes from their objects into the
 # DLL's PDB, which Sentry gets for a release, as ChronoTV's does: enough of it
