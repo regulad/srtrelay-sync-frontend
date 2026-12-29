@@ -1,9 +1,10 @@
 # <img src="cmd/srtrelay-sync-frontend/icons/app.svg" alt="" height="32"> srtrelay-sync-frontend
 
-Relays the SRT streams of several OBS machines running
-[ChronoTV](https://github.com/regulad/ChronoTV) to vMix, lined up by the time
-each frame carries, so that the frames vMix takes together were rendered at
-the same instant. Other programs on the machine can read that time from it.
+Relays SRT streams that carry MISB ST 0604 timestamps, such as those of OBS
+machines running [ChronoTV](https://github.com/regulad/ChronoTV), to vMix,
+lined up by the time each frame carries, so that the frames vMix takes
+together are from the same instant. Other programs on the machine can read
+that time from it.
 
 ![srtrelay-sync-frontend's window, with three sources aligned and played by vMix](screenshots/window-running.png)
 
@@ -57,6 +58,10 @@ tick `Disable auditing (not recommended)`.
 
 srtrelay-sync-frontend runs in the tray: click its icon to open its window.
 
+A source is any SRT stream of H.264 or HEVC video whose frames carry MISB ST
+0604 timestamps, from OBS with ChronoTV or any other publisher. The
+timestamps are in MISP time, as the standard has them, not UTC.
+
 1. Set the clock slide, how far behind real time vMix gets the frames, as
    in ChronoTV: `-2.0 s` hands vMix each frame two seconds after it was
    rendered. It has to be further back than every source's delay.
@@ -90,7 +95,7 @@ second is disconnected.
 
 Tools > Adopt SRT callers moves a production onto srtrelay-sync-frontend
 from a preset that vMix 30.0.0.38 saved. It takes the preset's SRT inputs
-whose Stream Type is Caller, whether they call your OBS machines or a relay
+whose Stream Type is Caller, whether they call your publishers or a relay
 they publish to, such as [srtrelay](https://github.com/voc/srtrelay).
 
 1. In vMix, save the preset, then open another preset or close vMix.
@@ -113,7 +118,7 @@ they publish to, such as [srtrelay](https://github.com/voc/srtrelay).
    play it, as in the picture at the top of this page.
 5. If a source is late, slide the clock further back than the longest delay,
    and press Start/Restart. Until then, a late source plays as it arrives,
-   out of step with the others. A relay between your OBS machines and
+   out of step with the others. A relay between your publishers and
    srtrelay-sync-frontend adds its own delay, which the clock slide covers
    too.
 6. Turn off Use Hardware Decoder for each input that Instant Replay records:
@@ -167,7 +172,7 @@ says what's sent, and how to turn it off with `DO_NOT_TRACK`.
 ## LLM usage
 
 <!--AI_USAGE_DISCLOSED-->
-Anthropic's Claude Code using the model Claude Opus 5.5 was used to accelerate the iteration of this project.
+Anthropic's Claude Code using the models Claude Opus 5.5 and Claude Sonnet 5.6 was used to accelerate the iteration of this project.
 
 ## License
 

@@ -1,10 +1,11 @@
 # Agent notes for srtrelay-sync-frontend
 
 srtrelay-sync-frontend is a program on the vMix machine. It calls several
-SRT sources, the streams of OBS machines running ChronoTV
-(`regulad/ChronoTV`), lines their frames up by the time each frame carries,
-and relays each stream to vMix, on loopback, as an input of its own, so that
-the frames vMix gets together were rendered at the same instant. Other programs on the machine
+SRT sources, streams that carry MISB ST 0604 timestamps, such as those of
+OBS machines running ChronoTV (`regulad/ChronoTV`), lines their frames up by
+the time each frame carries, and relays each stream to vMix, on loopback, as
+an input of its own, so that the frames vMix gets together are from the same
+instant. Other programs on the machine
 learn from it when the frames it relays were rendered (What else it feeds,
 below). Being srtrelay's alignment (`regulad/srtrelay`'s `sync`) with
 what a vMix machine needs around it, Parker named it srtrelay-sync-frontend
@@ -656,6 +657,12 @@ The installer's own diagnostics are under The installer, below.
 ## What the streams carry
 
 ChronoTV's AGENTS.md defines it; this file doesn't restate it.
+
+- **Any sender's stamps are taken,** not only ChronoTV's, and `README.md`
+  names ChronoTV as one publisher rather than a requirement, as Parker
+  determined, ST 0604 being a standard. srtrelay's `misb` package reads the
+  Precision Time Stamp in H.264 or HEVC and takes it as MISP time, so a
+  sender that writes UTC there is read off by `misb.MISPOffset`.
 
 - **"The bitstream contract"** is ChronoTV's public interface, under SemVer:
   MISB ST 0604's Precision Time Stamp, in a `user_data_unregistered` SEI
